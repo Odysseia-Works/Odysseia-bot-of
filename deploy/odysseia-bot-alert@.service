@@ -1,0 +1,6 @@
+[Unit]
+Description=odysseia-bot 告警：%i 失败
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/odysseia-bot-alert --unit-failed %i

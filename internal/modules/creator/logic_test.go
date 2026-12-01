@@ -1,0 +1,100 @@
+package creator
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bwmarrin/discordgo"
+)
+
+func TestParseLink(t *testing.T) {
+	cases := []struct {
+		in   string
+		want postLink
+		ok   bool
+	}{
+		{"https://discord.com/channels/1000000000000000001/1000000000000000002", postLink{GuildID: "1000000000000000001", ChannelID: "1000000000000000002"}, true},
+		{" https://discord.com/channels/1/2/3 ", postLink{GuildID: "1", ChannelID: "2", MessageID: "3"}, true},
+		{"https://discordapp.com/channels/1/2/3", postLink{GuildID: "1", ChannelID: "2", MessageID: "3"}, true},
+		{"看这个 https://discord.com/channels/1/2/3 谢谢", postLink{GuildID: "1", ChannelID: "2", MessageID: "3"}, true},
+		{"https://discord.com/channels/1/2/", postLink{}, false},
+		{"https://discord.com/channels/1", postLink{}, false},
+		{"https://example.com/channels/1/2", postLink{}, false},
+		{"http://discord.com/channels/1/2", postLink{}, false},
+		{"", postLink{}, false},
+	}
+	for _, c := range cases {
+		got, ok := parseLink(c.in)
+		if ok != c.ok || got != c.want {
+			t.Errorf("parseLink(%q) = %+v %v，应该是 %+v %v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestAgeAndUnique(t *testing.T) {
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	min := 72 * time.Hour
+	if ageOK(now.Add(-71*time.Hour-59*time.Minute), now, min) {
+		t.Error("不满 72 小时不该通过")
+	}
+	if !ageOK(now.Add(-72*time.Hour), now, min) {
+		t.Error("刚好 72 小时应该通过")
+	}
+	if n := countUnique([][]string{{"a", "b"}, {"b", "c"}, nil, {"a"}}); n != 3 {
+		t.Errorf("不重复人数应该是 3，得到 %d", n)
+	}
+	if n := countUnique(nil); n != 0 {
+		t.Errorf("没有反应应该是 0，得到 %d", n)
+	}
+}
+
+func TestTexts(t *testing.T) {
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	p := post{GuildName: "类脑", ForumName: "角色卡", Name: "我的帖子", Link: "https://discord.com/channels/1/2", CreatedAt: now.Add(-70*time.Hour - 30*time.Minute)}
+
+	got := msgTooNew(p, 72*time.Hour, now)
+	for _, want := range []string{"**暂不能审核：帖子发布时间不够**", "发布满 **72 小时**才能", "还要等：**1 小时 30 分钟**", "• 帖子：我的帖子", "[打开帖子](https://discord.com/channels/1/2)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("发布时间不足的提示缺少 %q：\n%s", want, got)
+		}
+	}
+	got = msgNotEnough(p, 3, 5)
+	if !strings.Contains(got, "现在有 **3** 位不同成员点了反应，要 **5** 位才能通过") {
+		t.Errorf("反应不够的提示：\n%s", got)
+	}
+	got = passedText(p, 7, 5)
+	for _, want := range []string{"**作品达标！**", "已经有 **7** 位不同成员点了反应", "• 不同成员反应数：7/5", "• 服务器：类脑"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("通过的提示缺少 %q：\n%s", want, got)
+		}
+	}
+	if got := msgForumDenied(p); !strings.Contains(got, "• 论坛：角色卡") {
+		t.Errorf("论坛不在范围的提示：\n%s", got)
+	}
+	if got := entryText(5, "99"); !strings.Contains(got, "帖子要有 **5** 位不同成员点反应") || !strings.Contains(got, "会获得 <@&99> 身份组") {
+		t.Errorf("入口消息：\n%s", got)
+	}
+	if got := entryDone("10", 5, "99", "777"); !strings.Contains(got, "**所在频道：** <#10>") || !strings.Contains(got, "`777`") {
+		t.Errorf("入口设置完成的回复：\n%s", got)
+	}
+}
+
+func TestIsEntry(t *testing.T) {
+	entry := &discordgo.Message{Components: []discordgo.MessageComponent{
+		&discordgo.ActionsRow{Components: []discordgo.MessageComponent{&discordgo.Button{CustomID: btnOpen}}},
+	}}
+	if !isEntry(entry) {
+		t.Error("带提交审核按钮的应该认成入口")
+	}
+	other := &discordgo.Message{Components: []discordgo.MessageComponent{
+		&discordgo.ActionsRow{Components: []discordgo.MessageComponent{&discordgo.Button{CustomID: "rp:a"}}},
+	}}
+	if isEntry(other) || isEntry(&discordgo.Message{}) {
+		t.Error("别的消息不该认成入口")
+	}
+	// 沿用 TPB 的 custom_id，旧入口消息才不用重发
+	if btnOpen != "open_review_form" {
+		t.Error("custom_id 要和 TPB 一致")
+	}
+}

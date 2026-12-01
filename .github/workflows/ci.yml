@@ -1,0 +1,28 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # 第三方 action 按提交 SHA 钉死（注释里是对应的版本号），防止标签被改
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      # go.mod 里的 toolchain go1.26.11 会自动下载
+      - run: go version
+      - run: go vet ./...
+      - run: go test ./...
+      # 检查标准库和依赖的已知漏洞（只报代码实际用到的）
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      # 内容检查：仓库里不能有真实 Discord ID、token、私人邮箱等
+      - run: python3 scripts/scan.py
+      # 示例配置要能通过检查（有 private/config/ 时也检查里面的配置）
+      - run: make check

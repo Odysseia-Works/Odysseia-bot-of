@@ -1,0 +1,44 @@
+package config
+
+import (
+	"testing"
+	"time"
+)
+
+func TestParseDuration(t *testing.T) {
+	ok := map[string]time.Duration{
+		"30m": 30 * time.Minute, "3h": 3 * time.Hour, "1d": 24 * time.Hour, "7天": 7 * 24 * time.Hour,
+		"2小时": 2 * time.Hour, "10分钟": 10 * time.Minute, "1d12h": 36 * time.Hour, "1w": 7 * 24 * time.Hour, "90": 90 * time.Minute,
+	}
+	for s, want := range ok {
+		got, err := ParseDuration(s)
+		if err != nil || got != want {
+			t.Errorf("%q = %v, %v; want %v", s, got, err, want)
+		}
+	}
+	for _, s := range []string{"", "abc", "1x", "0d", "天"} {
+		if _, err := ParseDuration(s); err == nil {
+			t.Errorf("%q 应该报错", s)
+		}
+	}
+	if HumanDuration(26*time.Hour+5*time.Minute) != "1 天 2 小时 5 分钟" {
+		t.Error(HumanDuration(26*time.Hour + 5*time.Minute))
+	}
+}
+
+func TestConfigErrors(t *testing.T) {
+	_, err := Parse([]byte(`
+guilds:
+  - key: main
+    id: 不存在的名字
+    primary: true
+grants:
+  - name: x
+    roles: ["200000000000000001"]
+    actions:
+      飞天: {}
+`))
+	if err == nil {
+		t.Fatal("应该报错")
+	}
+}

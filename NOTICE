@@ -1,0 +1,12 @@
+Required Notice: Copyright 2026 Odysseia-Works contributors (https://github.com/Odysseia-Works/Odysseia-bot-of)
+
+本项目按 PolyForm Noncommercial License 1.0.0 授权（见 LICENSE）：可以查看、修改、自己部署，
+但不能用于商业目的。
+
+部分功能的设计和用法参考了以下 Discord bot（只参考了功能和交互方式，代码为本项目独立编写）：
+- The Parliament Bot（ESSEX-CV9/The-Parliament-Bot）
+- ManageBot（ESSEX-CV9/ManageBot）
+- Odysseia-Main（starowo/Odysseia-Main）
+
+第三方数据：
+- internal/modules/titleguard/wordseg/data：中文分词词典和 HMM 模型（来自 jieba，MIT），许可见同目录 LICENSE；wordseg 的部分测试用例也取自 jieba 自带测试。

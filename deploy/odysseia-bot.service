@@ -1,0 +1,51 @@
+[Unit]
+Description=odysseia-bot 类脑管理 bot
+After=network-online.target
+Wants=network-online.target
+# 10 分钟内起不来 5 次（比如线上配置被改坏，-check 一直失败）就停下并告警，不再无限重启（体检 M1）
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+OnFailure=odysseia-bot-alert@%n.service
+
+[Service]
+Type=simple
+User=odysseia-bot
+Group=odysseia-bot
+WorkingDirectory=/var/lib/odysseia-bot
+# 其他密钥（DISCORD_CLIENT_SECRET、HEARTBEAT_URL）放在这个文件里（root 所有，600），不进 git
+EnvironmentFile=/etc/odysseia-bot/env
+# bot token 走 systemd 凭据（体检 L4）：不进进程环境，/proc/<pid>/environ 读不到。文件 root 所有、600，用 set-token.sh 填。
+LoadCredential=discord_token:/etc/odysseia-bot/discord_token
+Environment=BOT_CONFIG=/etc/odysseia-bot/config.yaml
+Environment=BOT_DB=/var/lib/odysseia-bot/bot.db
+Environment=BOT_LOCK_DIR=/var/lib/odysseia-bot/locks
+ExecStartPre=/opt/odysseia-bot/bin/odysseia-bot -check
+ExecStart=/opt/odysseia-bot/bin/odysseia-bot
+Restart=always
+RestartSec=5
+# 每次非正常退出（崩溃、网关断线太久自己退出、-check 失败）都发告警，同类 15 分钟一条。
+# + 表示这一步以 root、不受下面加固限制地运行（要读 /etc/odysseia-bot/alert.env）；- 表示脚本没装也不影响 bot。
+ExecStopPost=-+/usr/local/sbin/odysseia-bot-alert --stop %n
+# 2 核 4G 的机器，给 bot 留足但设上限，防止失控
+MemoryMax=1G
+
+# 加固：只读系统、只能写自己的数据目录、不能提权
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/odysseia-bot
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

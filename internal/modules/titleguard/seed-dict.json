@@ -1,0 +1,299 @@
+{
+  "exclusiveSets": [
+    {
+      "dimension": "tag",
+      "groups": [
+        "纯爱",
+        "NTR",
+        "NTL"
+      ]
+    },
+    {
+      "dimension": "word",
+      "groups": [
+        "纯爱",
+        "NTR"
+      ]
+    },
+    {
+      "dimension": "word",
+      "groups": [
+        "纯爱",
+        "NTL"
+      ]
+    }
+  ],
+  "tagGroups": {
+    "纯爱": "纯爱",
+    "NTR": "NTR",
+    "NTL": "NTL",
+    "百合": "百合",
+    "GL": "百合",
+    "多路线": "多路线"
+  },
+  "dict": [
+    {
+      "word": "纯爱",
+      "kind": "分类词",
+      "group": "纯爱",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 2686，标记段占比 89%",
+      "tier": "本体"
+    },
+    {
+      "word": "纯爱向",
+      "kind": "分类词",
+      "group": "纯爱",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 11",
+      "tier": "关联"
+    },
+    {
+      "word": "1v1",
+      "kind": "分类词",
+      "group": "纯爱",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 24",
+      "tier": "关联"
+    },
+    {
+      "word": "双洁",
+      "kind": "分类词",
+      "group": "纯爱",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 13，标记段占比 92%",
+      "tier": "关联"
+    },
+    {
+      "word": "NTR",
+      "kind": "分类词",
+      "group": "NTR",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 786，标记段占比 77%",
+      "tier": "本体"
+    },
+    {
+      "word": "NTRS",
+      "kind": "分类词",
+      "group": "NTR",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 99",
+      "tier": "关联"
+    },
+    {
+      "word": "牛头人",
+      "kind": "分类词",
+      "group": "NTR",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 57，标记段占比 74%",
+      "tier": "关联"
+    },
+    {
+      "word": "绿帽",
+      "kind": "分类词",
+      "group": "NTR",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 99，但标记段只占 47% —— 高危",
+      "tier": "关联"
+    },
+    {
+      "word": "出轨",
+      "kind": "分类词",
+      "group": "NTR",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 71，标记段只占 42% —— 高危",
+      "tier": "关联"
+    },
+    {
+      "word": "寝取",
+      "kind": "分类词",
+      "group": "NTR",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 31，标记段只占 31% —— 高危",
+      "tier": "关联"
+    },
+    {
+      "word": "苦主",
+      "kind": "分类词",
+      "group": "NTR",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 24，标记段只占 47% —— 高危",
+      "tier": "关联"
+    },
+    {
+      "word": "NTL",
+      "kind": "分类词",
+      "group": "NTL",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 1079，标记段占比 86%",
+      "tier": "本体"
+    },
+    {
+      "word": "黄毛",
+      "kind": "分类词",
+      "group": "NTL",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 57，标记段只占 30% —— 高危",
+      "tier": "关联"
+    },
+    {
+      "word": "逆NTR",
+      "kind": "分类词",
+      "group": "逆NTR",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 45。独立一组，绝不能算成 NTR",
+      "tier": "关联"
+    },
+    {
+      "word": "百合",
+      "kind": "分类词",
+      "group": "百合",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 422，标记段占比 79%",
+      "tier": "本体"
+    },
+    {
+      "word": "GL",
+      "kind": "分类词",
+      "group": "百合",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 125",
+      "tier": "关联"
+    },
+    {
+      "word": "女同",
+      "kind": "分类词",
+      "group": "百合",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 65，标记段只占 32% —— 高危",
+      "tier": "关联"
+    },
+    {
+      "word": "女女",
+      "kind": "分类词",
+      "group": "百合",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 14",
+      "tier": "关联"
+    },
+    {
+      "word": "拉拉",
+      "kind": "分类词",
+      "group": "百合",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 12，标记段占比 0% —— 极高危",
+      "tier": "关联"
+    },
+    {
+      "word": "les",
+      "kind": "分类词",
+      "group": "百合",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 10，标记段只占 10%，且是大量英文单词的子串 —— 极高危",
+      "tier": "关联"
+    },
+    {
+      "word": "百破",
+      "kind": "分类词",
+      "group": "百破",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 86，标记段占比 92%",
+      "tier": "本体"
+    },
+    {
+      "word": "百合破坏",
+      "kind": "分类词",
+      "group": "百破",
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "独立标题 37。字面含「百合」但不进黑名单——靠 TAG 禁令隔离",
+      "tier": "本体"
+    },
+    {
+      "word": "纯爱牛",
+      "kind": "黑名单",
+      "group": "NTR",
+      "scope": "全标题",
+      "replaceTo": "NTR",
+      "note": "独立标题 21。有干净替代写法，必须换",
+      "tier": "关联"
+    },
+    {
+      "word": "多路线",
+      "kind": "中性标记",
+      "group": null,
+      "scope": "全标题",
+      "replaceTo": null,
+      "note": "不属于任何互斥集合，也不能豁免冲突",
+      "tier": "关联"
+    }
+  ],
+  "whitelist": [
+    "百合杯",
+    "百破杯",
+    "牛头人杯",
+    "纯爱杯",
+    "ntl杯",
+    "ntr杯",
+    "ntrs杯",
+    "纯爱oc杯",
+    "牛头人战士杯",
+    "纯爱企划"
+  ],
+  "groupPriority": {
+    "NTR": 40,
+    "逆NTR": 30,
+    "NTL": 20,
+    "纯爱": 10
+  },
+  "multiRouteGroup": "多路线",
+  "crossExclusions": [
+    {
+      "tagGroup": "百合",
+      "wordGroup": "百破",
+      "note": "百合破坏可以在标题里用百合两个字，但不能挂百合 TAG"
+    },
+    {
+      "tagGroup": "纯爱",
+      "wordGroup": "NTR"
+    },
+    {
+      "tagGroup": "纯爱",
+      "wordGroup": "NTL"
+    },
+    {
+      "tagGroup": "纯爱",
+      "wordGroup": "逆NTR"
+    },
+    {
+      "tagGroup": "NTR",
+      "wordGroup": "纯爱"
+    },
+    {
+      "tagGroup": "NTL",
+      "wordGroup": "纯爱"
+    }
+  ],
+  "segmenterWords": []
+}

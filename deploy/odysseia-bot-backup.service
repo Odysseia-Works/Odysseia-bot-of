@@ -1,0 +1,16 @@
+[Unit]
+Description=odysseia-bot 数据定时备份（sqlite3 .backup + age 加密 + 可选 rclone 异地）
+After=network-online.target
+Wants=network-online.target
+OnFailure=odysseia-bot-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/odysseia-bot-backup
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+TimeoutStartSec=1h
