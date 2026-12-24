@@ -83,7 +83,7 @@ func applyOverrides(s config.ArchiveSettings, o Overrides) config.ArchiveSetting
 	return s
 }
 
-// maxActiveOf 0 或负数表示「不限」（原 bot：max_active_threads<=0 不启用全服上限）。
+// maxActiveOf 0 或负数表示「不限」（max_active_threads<=0 不启用全服上限）。
 // 配置文件里没写（0）时用默认 900；指令设成 0 时关掉上限。这里用 -1 表示关掉。
 func capOf(s config.ArchiveSettings) (limit int, on bool) {
 	switch {

@@ -17,11 +17,22 @@ type postLink struct {
 }
 
 var (
-	linkWithMessage = regexp.MustCompile(`https://(?:discord|discordapp)\.com/channels/(\d+)/(\d+)/(\d+)`)
-	linkThreadOnly  = regexp.MustCompile(`https://(?:discord|discordapp)\.com/channels/(\d+)/(\d+)$`)
+	// 两种都要整段匹配：链接前后带了别的内容一律不认，免得多出来的内容跟着链接进日志、进提示
+	linkWithMessage = regexp.MustCompile(`^https://(?:discord|discordapp)\.com/channels/(\d+)/(\d+)/(\d+)$`)
+	linkThreadOnly  = regexp.MustCompile(`^https://(?:discord|discordapp)\.com/channels/(\d+)/(\d+)$`)
 )
 
+// URL 用解析出来的 ID 重新拼出规范链接。存库、写日志、给成员看都用这个，不用成员填的原文。
+func (l postLink) URL() string {
+	u := "https://discord.com/channels/" + l.GuildID + "/" + l.ChannelID
+	if l.MessageID != "" {
+		u += "/" + l.MessageID
+	}
+	return u
+}
+
 // parseLink 认两种写法：帖子整体链接 …/channels/服务器/帖子，帖子首条消息链接 …/channels/服务器/帖子/消息。
+// 去掉首尾空白后必须整段就是链接。
 func parseLink(s string) (postLink, bool) {
 	s = strings.TrimSpace(s)
 	if m := linkWithMessage.FindStringSubmatch(s); m != nil {

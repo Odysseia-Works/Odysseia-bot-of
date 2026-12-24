@@ -17,7 +17,14 @@ func TestParseLink(t *testing.T) {
 		{"https://discord.com/channels/1000000000000000001/1000000000000000002", postLink{GuildID: "1000000000000000001", ChannelID: "1000000000000000002"}, true},
 		{" https://discord.com/channels/1/2/3 ", postLink{GuildID: "1", ChannelID: "2", MessageID: "3"}, true},
 		{"https://discordapp.com/channels/1/2/3", postLink{GuildID: "1", ChannelID: "2", MessageID: "3"}, true},
-		{"看这个 https://discord.com/channels/1/2/3 谢谢", postLink{GuildID: "1", ChannelID: "2", MessageID: "3"}, true},
+		// 链接前后带别的内容不认（整段必须就是链接）
+		{"看这个 https://discord.com/channels/1/2/3 谢谢", postLink{}, false},
+		{"https://discord.com/channels/1/2/3> [点此复核](https://example.com) <x", postLink{}, false},
+		{"https://discord.com/channels/1/2> [点此复核](https://example.com) <x", postLink{}, false},
+		{"https://discord.com/channels/1/2/3/4", postLink{}, false},
+		{"https://discord.com/channels/1/2/3?x=1", postLink{}, false},
+		{"https://discord.com/channels/1/2\nhttps://example.com", postLink{}, false},
+		{"x https://discord.com/channels/1/2", postLink{}, false},
 		{"https://discord.com/channels/1/2/", postLink{}, false},
 		{"https://discord.com/channels/1", postLink{}, false},
 		{"https://example.com/channels/1/2", postLink{}, false},
@@ -96,5 +103,25 @@ func TestIsEntry(t *testing.T) {
 	// 沿用 TPB 的 custom_id，旧入口消息才不用重发
 	if btnOpen != "open_review_form" {
 		t.Error("custom_id 要和 TPB 一致")
+	}
+}
+
+// 存下来、显示出来的链接是用解析出的 ID 重新拼的规范形式，不是成员填的原文。
+func TestPostLinkURL(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"  https://discord.com/channels/1/2\n", "https://discord.com/channels/1/2"},
+		{"https://discordapp.com/channels/1/2", "https://discord.com/channels/1/2"},
+		{"https://discord.com/channels/1/2/3", "https://discord.com/channels/1/2/3"},
+		{"\thttps://discordapp.com/channels/1/2/2 ", "https://discord.com/channels/1/2/2"},
+	}
+	for _, c := range cases {
+		pl, ok := parseLink(c.in)
+		if !ok {
+			t.Errorf("parseLink(%q) 应该认得", c.in)
+			continue
+		}
+		if got := pl.URL(); got != c.want {
+			t.Errorf("parseLink(%q).URL() = %q，应该是 %q", c.in, got, c.want)
+		}
 	}
 }

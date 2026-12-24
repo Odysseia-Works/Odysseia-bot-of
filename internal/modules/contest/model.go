@@ -1,6 +1,6 @@
 package contest
 
-// 数据结构照 TPB 的 data/contest*.json（字段名一样，JSON 原样存进 SQLite），这样离线导入不丢字段，
+// 数据结构与 TPB 的 data/contest*.json 相同（字段名一样，JSON 原样存进 SQLite），这样离线导入不丢字段，
 // 旧消息上按钮里带的 ID（频道 ID、申请编号、投稿全局编号）也都能直接用。
 
 import (
@@ -82,7 +82,7 @@ func (s *Settings) TrackIDs() []string {
 	return out
 }
 
-// NextTrackID 照 TPB getNextTrackId：没有轨道用 default，否则 track_N。
+// NextTrackID 与 TPB 的 getNextTrackId 相同：没有轨道用 default，否则 track_N。
 func (s *Settings) NextTrackID() string {
 	if len(s.Tracks) == 0 {
 		return "default"

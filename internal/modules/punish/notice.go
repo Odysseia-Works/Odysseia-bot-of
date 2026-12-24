@@ -62,10 +62,16 @@ type Announcement struct {
 	// 解除禁言、解封、撤销时：原处罚的种类和编号。
 	OrigKind string
 	OrigID   int64
+	// Also 撤销时和原处罚一起撤的（同一次处罚的禁言和附加警告），公示里和原处罚写在一起。
+	Also []OrigRef
 	// AvatarURL 对象的头像，可空。
 	AvatarURL string
 	// ByMid 是中层在 /中层 面板里做的：「管理员」一栏写成「执行人（中层）」。
 	ByMid bool
+	// ByQA 是答疑组用 /答疑组禁言 做的：「管理员」一栏写成「答疑组成员」。
+	ByQA bool
+	// Image 公示和留痕卡片里带的图（/答疑组禁言 的「图片」），可空。
+	Image *core.File
 	// Quiet 不公示：公示区不发，留痕区卡片上标出来。
 	Quiet bool
 	// 下面这些只写进处罚留痕区的留档卡片（LogEmbed），不公开。
@@ -84,6 +90,12 @@ func clampText(s string, n int) string {
 	}
 	r := []rune(s)
 	return string(r[:n-1]) + "…"
+}
+
+// OrigRef 一条原处罚：种类和编号。
+type OrigRef struct {
+	Kind string
+	ID   int64
 }
 
 func origKindLabel(kind string) string {
@@ -124,8 +136,11 @@ func PublicEmbed(n Announcement) *discordgo.MessageEmbed {
 	}
 	member := field("成员", fmt.Sprintf("<@%s>（%s）", n.UserID, n.UserID), true)
 	adminName := "管理员"
-	if n.ByMid {
+	switch {
+	case n.ByMid:
 		adminName = "执行人（中层）"
+	case n.ByQA:
+		adminName = "答疑组成员"
 	}
 	admin := field(adminName, fmt.Sprintf("<@%s>", n.ActorID), true)
 	blank := field("​", "​", true)
@@ -157,8 +172,13 @@ func PublicEmbed(n Announcement) *discordgo.MessageEmbed {
 		if n.OrigID > 0 {
 			orig = fmt.Sprintf("`%d`", n.OrigID)
 		}
+		kinds := origKindLabel(n.OrigKind)
+		for _, o := range n.Also {
+			kinds += " + " + origKindLabel(o.Kind)
+			orig += fmt.Sprintf("、`%d`", o.ID)
+		}
 		f = append(f, member, admin, blank, reason,
-			field("处罚类型", origKindLabel(n.OrigKind), true), field("原处罚ID", orig, true), field("撤销范围", scopeText, true))
+			field("处罚类型", kinds, true), field("原处罚ID", orig, true), field("撤销范围", scopeText, true))
 	default:
 		f = append(f, member, admin, reason)
 	}
@@ -311,19 +331,22 @@ func avatarURL(rt *core.Runtime, uid string) string {
 // announce 发到每个相关服务器的公示频道。
 func announce(rt *core.Runtime, a *core.Action, n Announcement) {
 	n.AvatarURL = avatarURL(rt, n.UserID)
-	n.Detail, n.ChannelID, n.ActionID = a.Extra["detail"], a.ChannelID, a.ID
+	// 调用方先写进 Detail 的提示（比如踢出并删消息的解封没成功）放在前面，后面接操作人填的额外说明
+	n.Detail = strings.TrimSpace(n.Detail + "\n" + a.Extra["detail"])
+	n.ChannelID, n.ActionID = a.ChannelID, a.ID
 	e := PublicEmbed(n)
 	var comps []discordgo.MessageComponent
 	if n.PunishmentID > 0 {
-		comps = recordButtons(n.PunishmentID) // 留痕区的记录带「改理由」「撤销」，一直能点
+		// 留痕区的记录带「改理由」「撤销」（禁言、警告还有「改时长」；禁言、封禁还有「提前解除」「解封」；禁言带了附加警告的还有「一起撤销禁言和警告」），一直能点
+		comps = recordButtons(n.PunishmentID, n.Kind, true, n.Duration > 0, n.WarnID > 0 && n.Kind == "timeout" && a.Extra[extraAff] == "")
 	}
 	ctx := context.Background()
 	for _, gid := range guildsFor(rt, a) {
 		var pub *discordgo.Message
 		if !n.Quiet {
-			pub = rt.AnnounceMsg(gid, "announce", e, nil)
+			pub = rt.AnnounceMsgFile(gid, "announce", e, nil, n.Image)
 		}
-		log := rt.AnnounceMsg(gid, "log", LogEmbed(n), comps) // 处罚留痕区（没配的服务器跳过）
+		log := rt.AnnounceMsgFile(gid, "log", LogEmbed(n), comps, n.Image) // 处罚留痕区（没配的服务器跳过）
 		// 记下消息，改理由时原地改（附加警告和主处罚是同一条公示）
 		for _, pid := range []int64{n.PunishmentID, n.WarnID} {
 			if pid <= 0 {

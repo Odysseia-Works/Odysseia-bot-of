@@ -1,8 +1,8 @@
 package config
 
-// 自动归档（归档 bot）的补充配置：照主服现在跑的 The Archive BOT（archive-bot 2026-03 版，提交 350c684）。
+// 自动归档（归档 bot）的补充配置，与 The Archive BOT（archive-bot）的设置项对应。
 //
-// 那一版每个服务器一份设置，所以这里也允许按服务器覆盖（archive.guilds.<服务器 key>）：
+// 每个服务器一份设置，可以按服务器覆盖（archive.guilds.<服务器 key>）：
 // 没写的项用 archive 顶层的值。
 
 // ArchivePinnedModeration 置顶帖发言管理：置顶帖里，帖主、管理员、Roles、Users 以外的人发言会被删掉。

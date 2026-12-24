@@ -189,3 +189,57 @@ func execModLock(ctx context.Context, rt *core.Runtime, a *core.Action) (string,
 	}
 	return "公示已发，帖子已锁定并归档。", nil
 }
+
+// 公示里写的身份：帖主自己锁的写「帖主」，其他人（管理组、风纪委员等）写「管理组」。
+const (
+	byOwner = "帖主"
+	byMod   = "管理组"
+)
+
+// ThreadOpNotice 生成 /帖子 锁定、解锁 在帖子里的公示：写清原因（有填的话）、是谁、以什么身份锁的。
+func ThreadOpNotice(a *core.Action, at time.Time, by string) *discordgo.MessageEmbed {
+	lock := a.Kind == "thread_lock"
+	var lines []string
+	if lock {
+		reason := a.Reason
+		if reason == "" {
+			reason = "（未填写）"
+		}
+		lines = append(lines, "原因："+reason)
+	}
+	lines = append(lines, fmt.Sprintf("处理人：<@%s>（%s）", a.ActorID, by), fmt.Sprintf("时间：<t:%d:F>", at.Unix()), "")
+	e := &discordgo.MessageEmbed{Footer: &discordgo.MessageEmbedFooter{Text: modLockMarker(a)}}
+	switch {
+	case lock:
+		e.Color, e.Title = 0xe74c3c, "🔒 帖子已被"+by+"锁定"
+		if a.Extra["archive"] == "1" {
+			lines = append(lines, "这个帖子已经锁定并归档，大家暂时不能再回复了。")
+		} else {
+			lines = append(lines, "这个帖子已经锁定，之后只有管理能在这里发言。")
+		}
+	default:
+		e.Color, e.Title = 0x2ecc71, "🔓 帖子已被"+by+"解锁"
+		lines = append(lines, "这个帖子解锁了，可以继续聊了。")
+	}
+	e.Description = strings.Join(lines, "\n")
+	return e
+}
+
+// postThreadOpNotice /帖子 锁定、解锁 后在帖子里发公示。帖主自助菜单和 /管理 锁帖 有自己的公示，这里跳过。
+// 发不出去不拦操作，把错误交给调用方写进结果。
+func postThreadOpNotice(ctx context.Context, rt *core.Runtime, a *core.Action, id string) error {
+	if isSelf(a) || isModLock(a) || rt == nil || rt.S == nil {
+		return nil
+	}
+	by := byMod
+	if ch, err := rt.Channel(ctx, id); err == nil && ch.OwnerID != "" && ch.OwnerID == a.ActorID {
+		by = byOwner
+	}
+	_, err := rt.S.ChannelMessageSendComplex(id, &discordgo.MessageSend{
+		Embeds: []*discordgo.MessageEmbed{ThreadOpNotice(a, time.Now(), by)}, AllowedMentions: &discordgo.MessageAllowedMentions{},
+	}, discordgo.WithContext(ctx))
+	if err != nil {
+		rt.Log.Warn("发帖内锁帖公示失败", "channel", id, "err", err)
+	}
+	return err
+}

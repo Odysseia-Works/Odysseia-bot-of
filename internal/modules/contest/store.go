@@ -187,6 +187,14 @@ func (s *Store) SaveApplication(ctx context.Context, a *Application) error {
 	return err
 }
 
+// OpenApplications 这个人还没审完（待审核、待修改）的申请有几个。
+func (s *Store) OpenApplications(ctx context.Context, guildID, applicantID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM contest_applications WHERE guild_id = ? AND applicant_id = ? AND status IN (?, ?)`,
+		guildID, applicantID, statusPending, statusModification).Scan(&n)
+	return n, err
+}
+
 // NewApplication 分配申请编号（最大的 +1，和 TPB 一样）并保存。
 func (s *Store) NewApplication(ctx context.Context, a *Application) error {
 	s.mu.Lock()

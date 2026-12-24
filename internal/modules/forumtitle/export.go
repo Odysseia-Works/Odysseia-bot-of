@@ -346,3 +346,8 @@ func buildTagWorkbook(rows []tagRow, now time.Time) ([]byte, error) {
 	}
 	return buildWorkbook("论坛标签", tagColumns, vals, now)
 }
+
+// ForumThreads 论坛里的全部帖子：活动的 + 已归档的（一页页翻到底）。给别的模块用（/管理 论坛换标签）。
+func ForumThreads(ctx context.Context, rt *core.Runtime, forum *discordgo.Channel) ([]*discordgo.Channel, error) {
+	return fetchForumThreads(ctx, rt, forum, map[string][]*discordgo.Channel{})
+}

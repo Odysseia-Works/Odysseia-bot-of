@@ -7,7 +7,7 @@
 // 管理只有一条斜杠指令 /验证（子指令名沿用 Main）。设置和题库写在配置文件的 verify 里。
 // 新成员没有任何身份组，能力表认不出他们，所以答对发组、到期升级和 roles 模块的自动收回一样由 bot 直接做，
 // 写操作日志（oplog），暂停开关打开时不做。管理指令走能力表：verify_admin、verify_query、verify_reset。
-// 「答题处罚」不在这里（留在 FoX）。
+// 「答题处罚」不在这里（由另外的 bot 处理）。
 package verify
 
 import (

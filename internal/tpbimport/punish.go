@@ -1,4 +1,4 @@
-// Package tpbimport 把旧 bot（The Parliament BOT，TPB）的数据离线导进本仓库的数据库。
+// Package tpbimport 把 The Parliament BOT（TPB）的数据离线导进本仓库的数据库。
 // 只读 TPB 的 SQLite 文件，不连 Discord。可以重复执行：导过的记录记在 tpb_import 表里，不会再导一遍。
 package tpbimport
 

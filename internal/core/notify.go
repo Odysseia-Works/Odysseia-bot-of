@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"time"
@@ -41,6 +42,38 @@ func (rt *Runtime) AnnounceMsg(guildID, channelKey string, e *discordgo.MessageE
 	if err != nil {
 		rt.Log.Warn("公示发送失败", "channel", channelKey, "err", err)
 		return nil
+	}
+	return m
+}
+
+// File 随公示一起发的一张图。
+type File struct {
+	Name string // 文件名（只用英文、数字和扩展名）
+	Data []byte
+}
+
+// AnnounceMsgFile 同 AnnounceMsg，多带一张图：图当附件传上去，放在卡片的大图位置。img 为 nil 时和 AnnounceMsg 一样。
+func (rt *Runtime) AnnounceMsgFile(guildID, channelKey string, e *discordgo.MessageEmbed, comps []discordgo.MessageComponent, img *File) *discordgo.Message {
+	if img == nil || len(img.Data) == 0 || img.Name == "" {
+		return rt.AnnounceMsg(guildID, channelKey, e, comps)
+	}
+	g := rt.Cfg.Guild(guildID)
+	if g == nil || g.Channels[channelKey] == "" {
+		return nil
+	}
+	withImg := *e
+	withImg.Image = &discordgo.MessageEmbedImage{URL: "attachment://" + img.Name}
+	if withImg.Timestamp == "" {
+		withImg.Timestamp = time.Now().Format(time.RFC3339)
+	}
+	m, err := rt.S.ChannelMessageSendComplex(g.Channels[channelKey], &discordgo.MessageSend{
+		Embeds: []*discordgo.MessageEmbed{&withImg}, Components: comps, AllowedMentions: &discordgo.MessageAllowedMentions{},
+		Files: []*discordgo.File{{Name: img.Name, Reader: bytes.NewReader(img.Data)}},
+	})
+	if err != nil {
+		// 图发不上去（比如频道不让 bot 传附件）不能让公示丢了：不带图再发一次
+		rt.Log.Warn("带图的公示发送失败，改成不带图再发", "channel", channelKey, "err", err)
+		return rt.AnnounceMsg(guildID, channelKey, e, comps)
 	}
 	return m
 }
@@ -162,7 +195,18 @@ func (rt *Runtime) auditAction(a *Action, text string, ok bool) {
 var CardKinds = map[string]bool{}
 
 func (rt *Runtime) AuditDenied(a *Action, reason string) {
-	rt.auditAction(a, "🚫 拒绝 "+rt.auditLine(a)+"\n原因："+reason, false)
+	// 同一个人同一种操作反复被拒，5 分钟只发一条（谁都能反复点，不合并会把监控室刷屏）
+	text := "🚫 拒绝 " + rt.auditLine(a) + "\n原因：" + reason
+	if rt.denied != nil {
+		emit, skipped := rt.denied.pass(a.GuildID + ":" + a.ActorID + ":" + a.Kind)
+		if !emit {
+			return
+		}
+		if skipped > 0 {
+			text += fmt.Sprintf("\n（这之前同样的操作还被拒了 %d 次，没逐条发）", skipped)
+		}
+	}
+	rt.auditAction(a, text, false)
 }
 
 func (rt *Runtime) AuditResult(a *Action, approver, result string) {

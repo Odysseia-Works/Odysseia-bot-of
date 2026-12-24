@@ -25,7 +25,7 @@ func TestAllModuleCommands(t *testing.T) {
 				typ = discordgo.ChatApplicationCommand
 			}
 			n[typ]++
-			// /自助身份组申请-查询我的活跃度 只读、照 TPB 全员可用，不进对照表。
+			// /自助身份组申请-查询我的活跃度 只读、全员可用，不进对照表。
 			if (m.Name() == "creator" || m.Name() == "roles") && c.Name != "自助身份组申请-查询我的活跃度" {
 				if _, ok := commandActions[key(c.Type, c.Name)]; !ok {
 					t.Errorf("%s 模块的指令 %q 不在对照表里", m.Name(), c.Name)
@@ -33,7 +33,7 @@ func TestAllModuleCommands(t *testing.T) {
 			}
 		}
 	}
-	if n[discordgo.ChatApplicationCommand] > 100 || n[discordgo.UserApplicationCommand] > 5 || n[discordgo.MessageApplicationCommand] > 5 {
+	if n[discordgo.ChatApplicationCommand] > 100 || n[discordgo.UserApplicationCommand] > 15 || n[discordgo.MessageApplicationCommand] > 15 {
 		t.Errorf("指令数超过 Discord 上限：%v", n)
 	}
 	// 创作者审核入口只给能力表里有 creator_entry 的人看

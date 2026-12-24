@@ -330,7 +330,7 @@ func TestStoreUpgradeSettings(t *testing.T) {
 	}
 }
 
-// 照 Main 的 database.py 建一个假的 verify.db 来导。
+// 按 Odysseia-Main 的 database.py 的表结构建一个假的 verify.db 来导。
 func TestImportMain(t *testing.T) {
 	ctx, dst := context.Background(), testDB(t)
 	src, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "verify.db"))

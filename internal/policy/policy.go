@@ -1,11 +1,13 @@
 // Package policy 是权限检查。它不碰 Discord、不碰数据库，只按配置文件判断一个操作能不能做，
-// 所以可以完整地写单元测试。bot 的每个写操作执行前都要过这里，点确认、点批准时会再过一遍。
+// 所以可以完整地写单元测试。唯一的例外是 SetScope：模块可以把某个动作的频道范围换成内存里的一份名单
+// （比如搬石公投的频道，管理组在 Discord 里改，存在模块自己的表里）。bot 的每个写操作执行前都要过这里，点确认、点批准时会再过一遍。
 package policy
 
 import (
 	"fmt"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/config"
@@ -79,9 +81,40 @@ func approvalLevel(s string) int {
 	}
 }
 
-type Engine struct{ cfg *config.Config }
+type Engine struct {
+	cfg    *config.Config
+	scopes sync.Map // 动作 → func() []string，见 SetScope
+}
 
 func New(cfg *config.Config) *Engine { return &Engine{cfg: cfg} }
+
+// SetScope 让 action 的频道范围改用 f 给的名单：能力表里这个动作「写了 scope」的条目，范围换成 f() 的结果；
+// 没写 scope 的条目（全服可用）不受影响。f 返回空名单＝哪个频道都不行（不会变成全服）。
+// f 会在每次检查时调用，要快、不能查数据库，并且可以被多个 goroutine 同时调用。传 nil 取消。
+func (e *Engine) SetScope(action string, f func() []string) {
+	if f == nil {
+		e.scopes.Delete(action)
+		return
+	}
+	e.scopes.Store(action, f)
+}
+
+// scopeOf 这条条目实际的频道范围。只在 len(r.Scope) > 0 时有意义。
+func (e *Engine) scopeOf(action string, r config.Rule) []string {
+	if f, ok := e.scopes.Load(action); ok {
+		return f.(func() []string)()
+	}
+	return r.Scope
+}
+
+func anyIn(scope, channels []string) bool {
+	for _, ch := range channels {
+		if slices.Contains(scope, ch) {
+			return true
+		}
+	}
+	return false
+}
 
 // Rank 返回一个人的排位：0 最高；没有排位返回 -1。
 func (e *Engine) Rank(s Subject) int {
@@ -136,6 +169,10 @@ func (e *Engine) Check(req Request) Decision {
 	label := config.ActionLabel(req.Action)
 	if req.Actor.UserID == "" {
 		return deny("找不到发起人")
+	}
+	// 0. 禁删频道（提案区等）：删帖、删首楼谁都不能用，不看能力表。
+	if noDeleteActions[req.Action] && anyIn(e.cfg.NoDelete, req.Channels) {
+		return deny("这个区的帖子要留档，bot 不能删帖或删首楼")
 	}
 
 	// 1. 对象检查：不能对自己、不能对 bot。「只能对排位比自己低的人」放到能力表那一步按条目判断：
@@ -223,6 +260,12 @@ func (e *Engine) Check(req Request) Decision {
 	return *best
 }
 
+// noDeleteActions 在禁删频道（config no_delete）里一律不允许的动作：会让整个帖子没了的那几种。
+var noDeleteActions = map[string]bool{
+	"thread_delete":     true,
+	"delete_first_post": true,
+}
+
 // funActions 娱乐、自助性质的动作：由成员投票或自己发起，不是正式管理处罚，
 // 所以不套「同级不能用、管理组不能作为目标」的排位限制。
 // 处罚、身份组、批量操作等正式管理动作不在这里，照旧比排位。
@@ -242,17 +285,8 @@ func selfAllowed(action string) bool {
 
 func (e *Engine) checkRule(req Request, r config.Rule) string {
 	label := config.ActionLabel(req.Action)
-	if len(r.Scope) > 0 {
-		in := false
-		for _, ch := range req.Channels {
-			if slices.Contains(r.Scope, ch) {
-				in = true
-				break
-			}
-		}
-		if !in {
-			return fmt.Sprintf("你只能在指定的频道里用「%s」", label)
-		}
+	if len(r.Scope) > 0 && !anyIn(e.scopeOf(req.Action, r), req.Channels) {
+		return fmt.Sprintf("你只能在指定的频道里用「%s」", label)
 	}
 	if r.OwnThread {
 		if req.ThreadOwnerID == "" || req.ThreadOwnerID != req.Actor.UserID {
@@ -389,13 +423,8 @@ func (e *Engine) CanAt(actor Subject, action string, channels []string) bool {
 		if !ok || r.OwnThread || !matches(g, actor) {
 			continue
 		}
-		if len(r.Scope) == 0 {
+		if len(r.Scope) == 0 || anyIn(e.scopeOf(action, r), channels) {
 			return true
-		}
-		for _, ch := range channels {
-			if slices.Contains(r.Scope, ch) {
-				return true
-			}
 		}
 	}
 	return false
@@ -443,17 +472,8 @@ func (e *Engine) Limit(actor Subject, action string, channels []string) (bool, t
 		if !has || !matches(g, actor) {
 			continue
 		}
-		if len(r.Scope) > 0 && len(channels) > 0 {
-			in := false
-			for _, ch := range channels {
-				if slices.Contains(r.Scope, ch) {
-					in = true
-					break
-				}
-			}
-			if !in {
-				continue
-			}
+		if len(r.Scope) > 0 && len(channels) > 0 && !anyIn(e.scopeOf(action, r), channels) {
+			continue
 		}
 		if !ok {
 			ok, max = true, r.Max.D()

@@ -8,6 +8,15 @@ import (
 	"unicode"
 )
 
+// 禁言时长的两个上限：
+//   - MaxMute 处罚禁言最长 365 天（处罚记录里存完整的到期时间）；
+//   - DiscordTimeoutMax Discord 单次超时最长 28 天。超过 28 天的禁言，bot 先超时到 28 天，
+//     到期前（剩不到 1 天时）自动再超时，直到处罚结束（见 internal/modules/punish/renew.go）。
+const (
+	MaxMute           = 365 * 24 * time.Hour
+	DiscordTimeoutMax = 28 * 24 * time.Hour
+)
+
 // Duration 支持 "30m" "3h" "1d" "7天" "2小时" "10分钟" "1w" 这类写法。
 type Duration time.Duration
 
@@ -103,4 +112,13 @@ func HumanDuration(d time.Duration) string {
 		return "不到 1 分钟"
 	}
 	return strings.Join(parts, " ")
+}
+
+// ParsePunishDuration 处罚时长：和 ParseDuration 一样，但数字不带单位时（如「1」「14」「1.5」）按天算。
+func ParsePunishDuration(s string) (time.Duration, error) {
+	t := strings.TrimSpace(s)
+	if t != "" && strings.Trim(t, "0123456789.") == "" {
+		t += "d"
+	}
+	return ParseDuration(t)
 }

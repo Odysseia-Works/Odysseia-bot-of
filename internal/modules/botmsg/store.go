@@ -12,7 +12,7 @@ import (
 )
 
 // 每次以 bot 名义发消息、改消息，都把改动前后的完整内容记下来（撤销和「历史」用）。
-// 列和 TPB 的 bot_message_history 一一对应，方便把 TPB 的记录搬过来。
+// 列和 TPB 的 bot_message_history 一一对应，方便导入 TPB 的记录。
 const schema = `
 CREATE TABLE IF NOT EXISTS botmsg_history (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -138,7 +138,7 @@ func (s *historyStore) latest(ctx context.Context, guildID, messageID string) (*
 	return &list[0], nil
 }
 
-// importTPB 把 TPB 的 botMessage.sqlite 里的改动记录搬过来。搬过的（按原来的 id）会跳过，可以重复执行。
+// importTPB 把 TPB 的 botMessage.sqlite 里的改动记录导进来。导过的（按原来的 id）会跳过，可以重复执行。
 // 只搬 keepGuild 认可的服务器。返回新搬了多少条。
 func (s *historyStore) importTPB(ctx context.Context, path string, keepGuild func(string) bool) (int, error) {
 	if err := s.init(); err != nil {

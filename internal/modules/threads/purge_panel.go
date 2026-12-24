@@ -542,7 +542,28 @@ func buildPanelAction(d purgeDraft, reason string, custom, now time.Time) *core.
 	}
 	p.toExtra(a.Extra)
 	a.Extra["range"] = rangeLabel(d.Range)
+	if widePurge(p, now) && !selfOnlyPurge(d) {
+		a.Extra[core.ExtraWidePurge] = "1"
+	}
 	return a
+}
+
+// selfOnlyPurge 只删发起人自己的消息（成员只选了自己一个）。这种不算大范围：删的是自己的东西，
+// 不用别的管理同意，本人确认就行。勾了「全服务器」的照旧要别的管理同意。
+func selfOnlyPurge(d purgeDraft) bool {
+	return len(d.Users) == 1 && d.Users[0] == d.ActorID
+}
+
+// 范围多大的冲水和「全服务器」一样要别的管理同意（原来只有勾了全服才要，
+// 一次选 25 个频道加全部历史也只要发起人自己确认）。选了类别的在 submitPurgePanel 里另判。
+// 只删自己的消息不算（见 selfOnlyPurge）。
+const (
+	widePurgeChannels = 5                   // 频道超过这么多个
+	widePurgeAge      = 31 * 24 * time.Hour // 往前删超过这么久（「全部历史」「早于…」「某个时间之前」没有起点，都算）
+)
+
+func widePurge(p purgeParams, now time.Time) bool {
+	return len(p.Channels) > widePurgeChannels || p.After.IsZero() || now.Sub(p.After) > widePurgeAge
 }
 
 func submitPurgePanel(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, d purgeDraft, now time.Time) {
@@ -561,6 +582,15 @@ func submitPurgePanel(ctx context.Context, rt *core.Runtime, i *discordgo.Intera
 		return
 	}
 	a := buildPanelAction(d, f["reason"], custom, now)
+	// 选了类别（下面所有频道都删）也按大范围算
+	for _, id := range d.channels() {
+		if a.Extra[core.ExtraWidePurge] == "1" || selfOnlyPurge(d) {
+			break
+		}
+		if ch, err := rt.Channel(ctx, id); err == nil && ch != nil && ch.Type == discordgo.ChannelTypeGuildCategory {
+			a.Extra[core.ExtraWidePurge] = "1"
+		}
+	}
 	drafts.drop(d.ID)
 	// 记下这条面板消息，任务开始后在这里显示进度
 	pendingPanels.Store(a.ID, i.Interaction)

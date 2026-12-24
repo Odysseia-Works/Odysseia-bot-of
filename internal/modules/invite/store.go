@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// 受控邀请的数据都存在 bot 的数据库里（表结构照 TPB 的 controlledInvite.sqlite，时间改成 Unix 秒）。
+// 受控邀请的数据都存在 bot 的数据库里（表结构与 TPB 的 controlledInvite.sqlite 对应，时间改成 Unix 秒）。
 // 「同一人同一分服只能有一个有效邀请码」由部分唯一索引保证（TPB 用的是预占位表）。
 const schema = `
 CREATE TABLE IF NOT EXISTS invite_requests (

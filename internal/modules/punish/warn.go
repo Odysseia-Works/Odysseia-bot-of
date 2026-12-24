@@ -27,7 +27,7 @@ func parseWarnDuration(s string) (time.Duration, error) {
 	case "", "0", "无", "不警告", "-":
 		return 0, nil
 	}
-	return config.ParseDuration(s)
+	return config.ParsePunishDuration(s)
 }
 
 func setAttachedWarn(a *core.Action, d time.Duration) {

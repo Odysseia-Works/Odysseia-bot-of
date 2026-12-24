@@ -237,11 +237,50 @@ func TestResolveAPI(t *testing.T) {
 	if why != "" || cfg.BaseURL != "https://env.example" || cfg.GuildID != "g" || cfg.ConfigID != "def" {
 		t.Fatalf("%+v %q", cfg, why)
 	}
+	t.Setenv(envAPIHosts, "panel.example")
 	s.APIBaseURL, s.APIGuildID = "https://panel.example", "pg"
 	over := "tmp"
 	cfg, _ = resolveAPI(s, "g", &over)
 	if cfg.BaseURL != "https://panel.example" || cfg.GuildID != "pg" || cfg.ConfigID != "tmp" {
 		t.Fatalf("面板优先、临时 config_id 覆盖：%+v", cfg)
+	}
+}
+
+func TestPanelAPIBaseSSRF(t *testing.T) {
+	t.Setenv(envAPIToken, "tok")
+	t.Setenv(envAPIBase, "http://pool.internal:8080/pool")
+	t.Setenv(envAPIHosts, "api.example.com")
+	for _, ok := range []string{"", "http://pool.internal:8080/pool", "http://pool.internal:8080/pool/", "https://api.example.com", "https://API.example.com.:443/x", "https://pool.internal/x"} {
+		if err := checkPanelAPIBase(ok); err != nil {
+			t.Errorf("%q 应放行：%v", ok, err)
+		}
+	}
+	for _, bad := range []string{
+		"http://api.example.com", "https://127.0.0.1", "https://metadata.google.internal/latest", "https://api.example.com.evil.com",
+		"https://evil.com#api.example.com", "https://api.example.com@evil.com", "https://u:p@api.example.com", "https://api.example.com:8443",
+		"http://pool.internal:9090", "file:///etc/passwd", "gopher://api.example.com", "//api.example.com",
+	} {
+		if err := checkPanelAPIBase(bad); err == nil {
+			t.Errorf("%q 应拒绝", bad)
+		}
+	}
+	s := DefaultSettings()
+	s.APIBaseURL = "https://127.0.0.1"
+	if _, why := resolveAPI(s, "g", nil); why == "" {
+		t.Fatal("面板填内网地址要拒绝")
+	}
+}
+
+func TestSharedHTTPNoRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://127.0.0.1:1/", http.StatusFound)
+	}))
+	defer srv.Close()
+	c := *sharedHTTP
+	c.Transport = srv.Client().Transport
+	_, err := fetchApproved(context.Background(), &c, apiConfig{BaseURL: srv.URL, Token: "tok", GuildID: "g"})
+	if err == nil || !strings.Contains(err.Error(), "HTTP 302") {
+		t.Fatalf("302 不跟随、当失败：%v", err)
 	}
 }
 

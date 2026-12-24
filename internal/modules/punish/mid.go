@@ -1,14 +1,14 @@
 package punish
 
-// 中层处罚面板（/中层，TPB 的 /中层，原 /风纪）：和 /处罚 是同一个面板（panelSpec 不同），
-// 处罚执行、记录、公示、撤销都和 /处罚 共用。TPB 里中层能做：禁言（可同时警告）、警告、解除禁言、查记录，
-// 时长受 /中层配置 的上限约束；不能封禁、踢出、撤销。这里一样。
+// 中层处罚（/中层，原 /风纪）。/中层 处罚 和右键「处罚」打开的是同一个处罚面板
+// （见 panel.go 的 unifiedView），处罚执行、记录、公示、撤销都和 /处罚 共用。中层能做：禁言（可同时警告）、
+// 警告、解除禁言、查记录，时长受 /中层配置 的上限约束；不能封禁、踢出、申请封禁。
 //
 // 谁能用：能力表里有 mid_timeout / mid_warn / mid_untimeout（上限，也决定谁看得到 /中层），
 // 并且身份组在数据库的中层可用名单里（开关，管理组在 /中层配置 里改；见 internal/modules/midtier）。
 //
-// 动作：面板里的禁言、警告、解除禁言提交时换成 mid_timeout、mid_warn、mid_untimeout，走统一流程
-// （确认方式看能力表，主服配置里禁言、警告是 second：另一位管理在待批准频道点批准才执行）；
+// 动作：面板里的禁言、警告、解除禁言（发起人没有普通的 timeout 等时）提交时换成 mid_timeout、mid_warn、
+// mid_untimeout，走统一流程（确认方式看能力表，本人确认即执行）；
 // 执行时换回 timeout、warn、untimeout 交给 /处罚 的执行代码，记录写进同一张处罚表（来源记成「中层」），
 // 公示的「管理员」一栏写成「执行人（中层）」。
 
@@ -23,7 +23,6 @@ import (
 
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/config"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/core"
-	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/fourword"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/policy"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/store"
 )
@@ -44,13 +43,6 @@ const (
 
 // midKinds 面板种类 → 中层动作。
 var midKinds = map[string]string{"timeout": KindMidTimeout, "warn": KindMidWarn, "untimeout": KindMidUntimeout}
-
-// midPanelKinds 中层面板「种类」下拉的顺序。
-var midPanelKinds = []string{"timeout", "warn", "untimeout", "ban_request", KindAffPunish, KindAffBackfill, fourword.KindPunish, fourword.KindRestore}
-
-// midPassKinds 中层面板里不换成 mid_* 的种类：照能力表里的原动作走（申请封禁、四字处罚/恢复，反商业化委员会用），
-// 这样中层只用 /中层 就够，/管理 只给管理组和总管理看。
-var midPassKinds = map[string]bool{"ban_request": true, KindAffPunish: true, KindAffBackfill: true, fourword.KindPunish: true, fourword.KindRestore: true}
 
 // MidActions 中层的三个处罚动作（cmdperm、/中层配置 用）。
 func MidActions() []string { return []string{KindMidTimeout, KindMidWarn, KindMidUntimeout} }
@@ -124,28 +116,9 @@ func midAllowed(rt *core.Runtime, actor policy.Subject, m store.MidTier) bool {
 	return inMidList(actor, m) || midBypass(rt, actor)
 }
 
-// canAnyPass 能力表里有没有中层面板里「照原动作走」的种类（四字、aff 等，反商业化委员会专属）。
-// 这些不受中层可用名单约束：只有它们的人（反商业化委员会）也能打开 /中层，但面板里只看到这几项。
-func canAnyPass(rt *core.Runtime, actor policy.Subject) bool {
-	for _, k := range midPanelKinds {
-		if midPassKinds[k] && rt.Policy.Can(actor, k) {
-			return true
-		}
-	}
-	return false
-}
-
 // midUsable 能不能用中层的禁言、警告、解除禁言：能力表有中层动作，并且身份组在名单里（管理组、总管理不用）。
 func midUsable(ctx context.Context, rt *core.Runtime, guildID string, actor policy.Subject) bool {
 	return canAnyMid(rt, actor) && midAllowed(rt, actor, MidSettings(ctx, rt, guildID))
-}
-
-// midGate 能不能用 /中层：能用中层处罚，或者有四字、aff 这类照原动作走的种类。能用返回空串。
-func midGate(ctx context.Context, rt *core.Runtime, guildID string, actor policy.Subject) string {
-	if !midUsable(ctx, rt, guildID, actor) && !canAnyPass(rt, actor) {
-		return MidDenied
-	}
-	return ""
 }
 
 // midLimitProblem 时长超没超中层上限。kind 是面板种类，warn 是禁言时附加的警告。
@@ -166,125 +139,20 @@ func midLimitProblem(kind string, d, warn time.Duration, m store.MidTier) string
 	return ""
 }
 
-// ---- 面板 ----
-
-var midSpec = &panelSpec{
-	prefix: mpPrefix,
-	title:  "中层处罚面板",
-	gate: func(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, actor policy.Subject) string {
-		return midGate(ctx, rt, i.GuildID, actor)
-	},
-	view: func(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, actor policy.Subject) panelView {
-		m := MidSettings(ctx, rt, i.GuildID)
-		chain := panelChain(ctx, rt, i.ChannelID)
-		usable := midUsable(ctx, rt, i.GuildID, actor)
-		v := midView(m, func(a string) bool {
-			if !usable && slices.Contains(MidActions(), a) {
-				return false // 不在中层可用名单里：禁言、警告、解除禁言不列出来
-			}
-			if a == kindRevoke {
-				return rt.Policy.Can(actor, a)
-			}
-			ok, _ := rt.Policy.Limit(actor, a, chain)
-			return ok
-		})
-		// 能力表里单独给某个组设了更短的上限（比如答疑协管禁言最长 1 天），面板按更短的显示
-		for kind, act := range map[string]string{"timeout": KindMidTimeout, "warn": KindMidWarn} {
-			if _, g := rt.Policy.Limit(actor, act, chain); g > 0 && (v.maxDur[kind] == 0 || g < v.maxDur[kind]) {
-				v.maxDur[kind] = g
-				v.hint[kind] = strings.Replace(v.hint[kind], "中层最长 ", "你最长 ", 1)
-				v.hint[kind] = strings.Split(v.hint[kind], "你最长 ")[0] + "你最长 " + config.HumanDuration(g) + map[string]string{"timeout": "，可以同时警告", "warn": ""}[kind]
-			}
-		}
-		return v
-	},
-	history: midHistory,
-	reasons: func(rt *core.Runtime, actor policy.Subject, kind string) ([]string, bool) {
-		if midPassKinds[kind] {
-			return panelReasons(rt, actor, kind)
-		}
-		if kind == "" || midKinds[kind] == "" {
-			return rt.Cfg.Reasons, false
-		}
-		return rt.Policy.ReasonPresets(actor, midKinds[kind])
-	},
-	notMember: "现在不在服务器里（禁言、警告只能对还在服务器里的人）",
-	note: func(v panelView) string {
-		if !slices.Contains(v.kinds, "timeout") && !slices.Contains(v.kinds, "warn") {
-			return "" // 只有四字、aff 的人（反商业化委员会）不显示中层上限
-		}
-		return fmt.Sprintf("中层上限：禁言最长 %s，警告最长 %s（管理组在 /管理 中层配置 里设）。",
-			config.HumanDuration(v.maxDur["timeout"]), config.HumanDuration(v.maxDur["warn"]))
-	},
-	check: func(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, kind string, d, warn time.Duration) string {
-		if why := midLimitProblem(kind, d, warn, MidSettings(ctx, rt, i.GuildID)); why != "" {
-			return "❌ " + why
-		}
-		return ""
-	},
-	propose: func(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, a *core.Action) {
-		if midPassKinds[a.Kind] {
-			rt.Propose(ctx, i, a)
-			return
-		}
-		k, ok := midKinds[a.Kind]
-		if !ok {
-			rt.ReplyEphemeral(i, "❌ 中层不能做「"+kindLabel(a.Kind)+"」。")
-			return
-		}
-		a.Kind = k
-		rt.Propose(ctx, i, a)
-	},
-}
-
-// midView 中层面板的种类和上限。can 判断能力表里有没有某个动作。
-func midView(m store.MidTier, can func(string) bool) panelView {
-	v := panelView{canPeek: true, canRevoke: can(kindRevoke),
-		maxDur: map[string]time.Duration{"timeout": min(m.MaxTimeout(), maxTimeout), "warn": m.MaxWarn()},
-		hint: map[string]string{
-			"timeout": "超时禁言，中层最长 " + config.HumanDuration(min(m.MaxTimeout(), maxTimeout)) + "，可以同时警告",
-			"warn":    "记一次警告，到期自动消，中层最长 " + config.HumanDuration(m.MaxWarn()),
-		}}
-	for _, k := range midPanelKinds {
-		if (midPassKinds[k] && can(k)) || can(midKinds[k]) {
-			v.kinds = append(v.kinds, k)
-		}
-	}
-	return v
-}
-
-// midHistory 中层查记录：能用 /中层 就能查（TPB 的 /中层 查询记录），和 /处罚 看的是同一张表。
-func midHistory(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, actor policy.Subject, uid string) historyView {
-	hv := historyView{on: true}
-	if why := midGate(ctx, rt, i.GuildID, actor); why != "" {
-		hv.denied = "你没有权限使用中层指令"
-		return hv
-	}
-	a := &core.Action{ID: core.NewID(), Kind: kindHistory, GuildID: i.GuildID, ChannelID: i.ChannelID, ActorID: actor.UserID, Targets: []string{uid},
-		Extra: map[string]string{extraMid: "1"}}
-	_ = rt.Store.Log(ctx, a.ID, a.ActorID, "query", a)
-	list, err := rt.Store.ListPunishments(ctx, uid, 20)
-	if err != nil {
-		hv.denied = "查询出错：" + err.Error()
-		return hv
-	}
-	hv.list = list
-	return hv
-}
-
-// OpenMidPanel /中层：打开中层处罚面板。target 可以是 nil。
+// OpenMidPanel /中层 处罚：打开处罚面板（和右键「处罚」同一个）。target 可以是 nil。
 func OpenMidPanel(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, target *discordgo.User) {
-	openPanelWith(ctx, rt, midSpec, i, target, "")
+	openPanelWith(ctx, rt, midEntrySpec, i, target, "")
 }
 
-// HandleMidComponent 处理中层面板上的操作（mp: 开头）。不是的返回 false。
-// 查记录里的撤销按钮（pr:）还是 /处罚 那边处理。
+// HandleMidComponent 处理旧版中层面板消息、确认卡上的「改」（mp: 开头）：换成 pn: 交给处罚面板。
+// 不是的返回 false。
 func HandleMidComponent(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate) bool {
 	id := componentID(i)
-	if len(id) < len(mpPrefix) || id[:len(mpPrefix)] != mpPrefix {
+	rest, ok := strings.CutPrefix(id, mpPrefix)
+	if !ok {
 		return false
 	}
-	return handleSpecComponent(ctx, rt, midSpec, i, id)
+	return handleSpecComponent(ctx, rt, punishSpec, i, pnPrefix+rest)
 }
 
 // ---- 动作 ----

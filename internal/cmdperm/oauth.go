@@ -2,6 +2,11 @@ package cmdperm
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -102,10 +107,7 @@ func (o *OAuth) AccessToken(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var t Token
-	if raw != "" {
-		_ = json.Unmarshal([]byte(raw), &t)
-	}
+	t := o.decode(raw)
 	if t.Source != "code" {
 		t = Token{} // 旧版存过 client_credentials 的授权，不能用
 	}
@@ -131,9 +133,62 @@ func (o *OAuth) AccessToken(ctx context.Context) (string, error) {
 	return "", fmt.Errorf("%w：请用服主账号授权一次（在服务器上运行 sudo /opt/odysseia-bot/src/deploy/auth.sh）", ErrNoAuth)
 }
 
+// encPrefix 加密后存的值的开头。没有这个开头的是旧版存的明文，照常读，下次续期保存时转成密文。
+const encPrefix = "enc1:"
+
+// sealKey 加密授权用的钥匙：从应用密钥（DISCORD_CLIENT_SECRET）派生。应用密钥只在环境变量里、不在数据库里，
+// 所以单拿到数据库文件或它的备份读不出授权；保存和续期本来就必须有它，不需要另配钥匙。
+// 代价：在开发者后台重置应用密钥后，存着的授权解不开，要重新跑一次 auth.sh。
+func (o *OAuth) sealKey() []byte {
+	k := sha256.Sum256([]byte("odysseia-bot cmdperm oauth v1|" + o.Secret))
+	return k[:]
+}
+
+func (o *OAuth) gcm() (cipher.AEAD, error) {
+	if o.Secret == "" {
+		return nil, errors.New("没有应用密钥（DISCORD_CLIENT_SECRET），授权没法加密保存")
+	}
+	blk, err := aes.NewCipher(o.sealKey())
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(blk)
+}
+
+// decode 读出存着的授权。解不开（应用密钥换过）或内容坏了，都当作没有授权。
+func (o *OAuth) decode(raw string) Token {
+	var t Token
+	if raw == "" {
+		return t
+	}
+	plain := []byte(raw)
+	if strings.HasPrefix(raw, encPrefix) {
+		box, err := base64.StdEncoding.DecodeString(raw[len(encPrefix):])
+		g, gerr := o.gcm()
+		if err != nil || gerr != nil || len(box) < g.NonceSize() {
+			return t
+		}
+		plain, err = g.Open(nil, box[:g.NonceSize()], box[g.NonceSize():], []byte(kvToken))
+		if err != nil {
+			return t
+		}
+	}
+	_ = json.Unmarshal(plain, &t)
+	return t
+}
+
 func (o *OAuth) save(ctx context.Context, t *Token) error {
 	b, _ := json.Marshal(t)
-	return o.KV.Set(ctx, kvToken, string(b))
+	g, err := o.gcm()
+	if err != nil {
+		return err
+	}
+	nonce := make([]byte, g.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return err
+	}
+	box := g.Seal(nonce, nonce, b, []byte(kvToken))
+	return o.KV.Set(ctx, kvToken, encPrefix+base64.StdEncoding.EncodeToString(box))
 }
 
 // Forget 删掉存着的授权（比如同步时 Discord 说授权无效）。

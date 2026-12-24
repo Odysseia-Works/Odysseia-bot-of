@@ -415,6 +415,26 @@ func (s *Store) DueWarnings(ctx context.Context, now time.Time) ([]*Punishment, 
 	return out, rows.Err()
 }
 
+// LongTimeouts 还有效（没撤销、没解除、没到期）、时长超过 minSpan 的禁言记录，不算导入的历史记录。
+// 超过 Discord 单次超时上限（28 天）的禁言要 bot 到期前续超时，续期循环用它找要看的记录。
+func (s *Store) LongTimeouts(ctx context.Context, now time.Time, minSpan time.Duration) ([]*Punishment, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+punishCols+` FROM punishments WHERE kind='timeout' AND expires_at>? AND expires_at-created_at>? AND revoked_at=0 AND lifted_at=0`+notHistory+` ORDER BY id LIMIT 500`,
+		now.Unix(), int64(minSpan/time.Second))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Punishment
+	for rows.Next() {
+		p, err := scanPunishment(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // ActiveWarning 这个人在这个服务器上是否还有其他没到期、没撤销的警告（摘身份组前要查）。
 func (s *Store) ActiveWarning(ctx context.Context, guildID, userID string, exceptID int64, now time.Time) (bool, error) {
 	var n int

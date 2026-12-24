@@ -1,6 +1,6 @@
 package contest
 
-// 书单同步：照 TPB 的 forumApiService.js + tournamentSyncService.js，把赛事和投稿推到外部论坛索引页。
+// 书单同步：与 TPB 的 forumApiService.js + tournamentSyncService.js 兼容，把赛事和投稿推到外部论坛索引页。
 // 默认关（config contest.forum_api.enabled）。密钥只从环境变量 FORUM_API_KEY 读，请求头 X-API-Key，日志里不打印。
 // 建赛事、投稿、拒稿、改标题时的同步在后台做，失败只记日志，和 TPB 一样不影响本来的操作。
 

@@ -1,10 +1,10 @@
-// tpbimport-selfrole：把 TPB（旧 bot）的自助身份组申请和创作者审核数据离线导入到本 bot 的数据库。
+// tpbimport-selfrole：把 TPB 的自助身份组申请和创作者审核数据离线导入到本 bot 的数据库。
 //
 //	tpbimport-selfrole -tpb /path/to/TPB/data -db data/bot.db [-dry-run]
 //	tpbimport-selfrole -holders 现任名单.csv -guild 主服ID -db data/bot.db [-dry-run]
 //
 // -holders：把切换当天 Discord 上实际持有身份组的人登记成现任（CSV 每行 身份组ID,成员ID），
-// 任期从这一刻算。别的 bot 发的、TPB 里没记录的现任靠这个进入留任问询和轮换。
+// 任期从这一刻算。别的 bot 发的、TPB 里没记录的现任靠这个进入留任问询。
 // 可以和 -tpb 一起用（先导 TPB，再补登记），已有现任记录的不重复写。
 //
 // 要在 TPB 和本 bot 都停着的时候跑（切换当天：停 TPB → 跑这个 → 启动本 bot）。不连 Discord。

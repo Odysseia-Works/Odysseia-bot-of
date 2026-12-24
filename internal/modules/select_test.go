@@ -32,10 +32,10 @@ func TestSelect(t *testing.T) {
 	if _, err := Select(&config.Config{Modules: []string{"不存在"}}); err == nil {
 		t.Fatal("不存在的模块应该报错")
 	}
-	// 停用的 summary 还写在配置里不报错，也不跑
+	// summary 写在配置里就跑
 	got = names(t, &config.Config{Modules: []string{"summary", "autodelete"}})
-	if strings.Join(got, ",") != "system,autodelete" {
-		t.Fatalf("停用模块：%v", got)
+	if strings.Join(got, ",") != "system,summary,autodelete" {
+		t.Fatalf("summary：%v", got)
 	}
 }
 

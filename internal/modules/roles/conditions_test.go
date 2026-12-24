@@ -167,9 +167,9 @@ func TestOfficeFacts(t *testing.T) {
 
 func TestRuleSummaryAndCard(t *testing.T) {
 	rule := &config.RoleApply{Approval: config.ApplyVote, ApproveVotes: 3, RejectVotes: 3, Prerequisite: []string{"pre"}, JoinDays: 30,
-		Term: &config.ApplyTerm{AskEvery: config.Duration(30 * 24 * time.Hour), Max: config.Duration(60 * 24 * time.Hour)}, Reason: config.ReasonRequired, Category: "中层"}
+		Term: &config.ApplyTerm{AskEvery: config.Duration(30 * 24 * time.Hour)}, Reason: config.ReasonRequired, Category: "中层"}
 	s := ruleSummary(rule, names)
-	for _, want := range []string{"投票审核 3 支持/3 反对", "前置 **创作者**", "入服 30 天", "要填理由", "任期每 30 天 问留任，最长 60 天"} {
+	for _, want := range []string{"投票审核 3 支持/3 反对", "前置 **创作者**", "入服 30 天", "要填理由", "任期每 30 天 问留任"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("摘要缺 %q：%s", want, s)
 		}
@@ -178,7 +178,7 @@ func TestRuleSummaryAndCard(t *testing.T) {
 		t.Error("没有规则")
 	}
 	e := roleCard("r", "类脑记者", rule, []cond{{Label: "x", OK: false}})
-	if e.Color != 0xED4245 || !strings.Contains(e.Description, "还有条件没满足") || !hasField(e.Fields, "时间限制", "60 天") || !hasField(e.Fields, "分类", "中层") {
+	if e.Color != 0xED4245 || !strings.Contains(e.Description, "还有条件没满足") || !hasField(e.Fields, "时间限制", "30 天") || !hasField(e.Fields, "分类", "中层") {
 		t.Fatalf("卡片：%+v", e)
 	}
 	if b := submitButton("r", false)[0].(discordgo.ActionsRow).Components[0].(discordgo.Button); !b.Disabled || b.CustomID != "rp:go:r" {

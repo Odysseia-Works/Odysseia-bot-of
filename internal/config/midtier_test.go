@@ -45,7 +45,7 @@ func TestMidTierConfig(t *testing.T) {
 		"mid_tier: {allowed_roles: [不存在]}":        "既不是 ID 也不在 aliases 里",
 		"mid_tier: {allowed_roles: [管理组]}":        "管理类组",
 		"mid_tier: {allowed_roles: [主服]}":         "@everyone",
-		"mid_tier: {max_timeout: 29d}":            "28 天",
+		"mid_tier: {max_timeout: 366d}":           "禁言上限不能超过 365 天",
 		"mid_tier: {max_warn: 400d}":              "365 天",
 		"mid_tier: {allowed_roles: [风纪委员, 风纪委员]}": "写了两次",
 		"mid_tier: {unknown: 1}":                  "unknown",
@@ -55,7 +55,8 @@ func TestMidTierConfig(t *testing.T) {
 			t.Errorf("%s：应报「%s」，得到 %v", bad, want, err)
 		}
 	}
-	if MidLimitProblem(28*24*time.Hour, 60*24*time.Hour) != "" || MidLimitProblem(0, time.Hour) == "" {
+	if MidLimitProblem(28*24*time.Hour, 60*24*time.Hour) != "" || MidLimitProblem(0, time.Hour) == "" ||
+		MidLimitProblem(90*24*time.Hour, time.Hour) != "" || MidLimitProblem(365*24*time.Hour, time.Hour) != "" {
 		t.Error("MidLimitProblem 不对")
 	}
 }

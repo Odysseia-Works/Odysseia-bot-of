@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const grantCols = `id,guild_id,user_id,role_id,bundle,app_id,granted_at,source,last_ask_at`
+const grantCols = `id,guild_id,user_id,role_id,bundle,app_id,granted_at,source,last_ask_at,renewed_at`
 
 const roleRulesSchema = `
 CREATE TABLE IF NOT EXISTS role_rules (
@@ -31,23 +31,36 @@ CREATE TABLE IF NOT EXISTS role_rules (
 );
 `
 
+// backfillRenewed 从操作日志里找每条现任记录最后一次点「留任」的时间，写进还没有续期时间的记录。
+const backfillRenewed = `
+UPDATE role_grants SET renewed_at=k.ts FROM (
+  SELECT CAST(json_extract(detail,'$.grant') AS INTEGER) AS id, MAX(ts) AS ts
+  FROM oplog WHERE event='term_keep' AND json_valid(detail) GROUP BY 1
+) AS k
+WHERE role_grants.id=k.id AND role_grants.status='active' AND role_grants.renewed_at=0 AND k.ts>role_grants.granted_at`
+
 // migrateRoleCenter 给旧库补列、建规则表。重复执行没有副作用。
 func (s *Store) migrateRoleCenter() error {
 	cols := map[string]string{
 		"source":      `TEXT NOT NULL DEFAULT 'bot'`,
 		"last_ask_at": `INTEGER NOT NULL DEFAULT 0`,
+		"renewed_at":  `INTEGER NOT NULL DEFAULT 0`,
 	}
 	have, err := s.columns("role_grants")
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{"source", "last_ask_at"} {
+	for _, name := range []string{"source", "last_ask_at", "renewed_at"} {
 		if have[name] {
 			continue
 		}
 		if _, err := s.db.Exec(fmt.Sprintf(`ALTER TABLE role_grants ADD COLUMN %s %s`, name, cols[name])); err != nil {
 			return fmt.Errorf("给 role_grants 补列 %s：%w", name, err)
 		}
+	}
+	// 每次启动都补：记续期时间之前点过的「留任」只在日志里，把那次点击当成续期时间。
+	if _, err := s.db.Exec(backfillRenewed); err != nil {
+		return fmt.Errorf("按留任记录补续期时间：%w", err)
 	}
 	_, err = s.db.Exec(roleRulesSchema)
 	return err
@@ -73,12 +86,12 @@ func (s *Store) columns(table string) (map[string]bool, error) {
 func scanGrant(sc interface{ Scan(...any) error }) (RoleGrant, error) {
 	var g RoleGrant
 	var bundle string
-	var at, ask int64
-	if err := sc.Scan(&g.ID, &g.GuildID, &g.UserID, &g.RoleID, &bundle, &g.AppID, &at, &g.Source, &ask); err != nil {
+	var at, ask, renewed int64
+	if err := sc.Scan(&g.ID, &g.GuildID, &g.UserID, &g.RoleID, &bundle, &g.AppID, &at, &g.Source, &ask, &renewed); err != nil {
 		return g, err
 	}
 	_ = json.Unmarshal([]byte(bundle), &g.Bundle)
-	g.GrantedAt, g.LastAskAt = time.Unix(at, 0), fromUnix(ask)
+	g.GrantedAt, g.LastAskAt, g.RenewedAt = time.Unix(at, 0), fromUnix(ask), fromUnix(renewed)
 	return g, nil
 }
 
@@ -107,13 +120,13 @@ func (s *Store) GetGrant(ctx context.Context, id int64) (g RoleGrant, active boo
 	var status string
 	row := s.db.QueryRowContext(ctx, `SELECT `+grantCols+`,status FROM role_grants WHERE id=?`, id)
 	var bundle string
-	var at, ask int64
-	err = row.Scan(&g.ID, &g.GuildID, &g.UserID, &g.RoleID, &bundle, &g.AppID, &at, &g.Source, &ask, &status)
+	var at, ask, renewed int64
+	err = row.Scan(&g.ID, &g.GuildID, &g.UserID, &g.RoleID, &bundle, &g.AppID, &at, &g.Source, &ask, &renewed, &status)
 	if err != nil {
 		return g, false, err
 	}
 	_ = json.Unmarshal([]byte(bundle), &g.Bundle)
-	g.GrantedAt, g.LastAskAt = time.Unix(at, 0), fromUnix(ask)
+	g.GrantedAt, g.LastAskAt, g.RenewedAt = time.Unix(at, 0), fromUnix(ask), fromUnix(renewed)
 	return g, status == "active", nil
 }
 
@@ -144,6 +157,16 @@ func (s *Store) UserGrants(ctx context.Context, guildID, userID string) ([]RoleG
 // MarkAsked 记下这次问过留任。只改现任记录，返回是否改到。
 func (s *Store) MarkAsked(ctx context.Context, id int64, at time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE role_grants SET last_ask_at=? WHERE id=? AND status='active'`, at.Unix(), id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// RenewGrant 点了留任：任期从 at 重新算。只改现任记录，返回是否改到。
+func (s *Store) RenewGrant(ctx context.Context, id int64, at time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE role_grants SET renewed_at=? WHERE id=? AND status='active'`, at.Unix(), id)
 	if err != nil {
 		return false, err
 	}

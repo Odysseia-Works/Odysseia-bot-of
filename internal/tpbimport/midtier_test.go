@@ -11,7 +11,7 @@ import (
 )
 
 func TestParseDiscipline(t *testing.T) {
-	// TPB 线上主服的值
+	// TPB 里一份典型的设置
 	m, err := parseDiscipline(`["1000000000000000001","1000000000000000002"]`,
 		`{"maxMuteMs":2419200000,"maxMuteLabel":"28天","maxWarnMs":5184000000,"maxWarnLabel":"60天"}`)
 	if err != nil || len(m.AllowedRoles) != 2 || m.MaxTimeout() != 28*24*time.Hour || m.MaxWarn() != 60*24*time.Hour || m.Source != store.MidTierFromTPB {

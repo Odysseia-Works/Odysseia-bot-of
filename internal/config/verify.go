@@ -15,7 +15,7 @@ import (
 
 // Verify 是答题验证的设置。成员在验证面板点「开始答题」，答对全部题目就发缓冲区（buffer_mode）
 // 或已验证身份组；缓冲区期满自动升级为已验证。不写 verified_role＝不开。
-// 「答题处罚」不在这里（留在 FoX）。
+// 「答题处罚」不在这里（由另外的 bot 处理）。
 type Verify struct {
 	// Guild 在哪个服务器用，不写＝主服务器（primary）。
 	Guild string `yaml:"guild"`

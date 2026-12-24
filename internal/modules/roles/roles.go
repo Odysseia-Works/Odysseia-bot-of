@@ -1,5 +1,5 @@
 // Package roles 是职务身份组和统一的「身份组领取」：/职务 加、/职务 减，/领取面板 发布、设置，
-// 申请（条件清单、投票审核、作品条件）、到期和任期轮换，以及前置身份组失效时的自动收回。
+// 申请（条件清单、投票审核、作品条件）、到期和任期问询，以及前置身份组失效时的自动收回。
 //
 // 能动哪些组、谁能动，全部由能力表（grants 里的 role_add / role_remove / role_claim）
 // 和任职规则（offices）决定，这里不做任何权限判断。
@@ -19,7 +19,7 @@ import (
 const (
 	cmdOffice = "职务"
 	cmdPanel  = "领取面板"
-	// cmdActivity 照 TPB 原指令名保留（答疑身份组申请等频道的说明文字里写着这条指令）。
+	// cmdActivity 指令名与 TPB 的同名指令一致（频道里的说明文字会引用这条指令）。
 	cmdActivity = "自助身份组申请-查询我的活跃度"
 	// optActivityChannel 查活跃度时只看这一个频道（TPB 原选项名）。
 	optActivityChannel = "频道"
@@ -64,7 +64,7 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 		{
 			Name:        cmdActivity,
 			Description: "查询您在特定频道的发言和被提及数",
-			// 照 TPB：可以只查某一个频道（11-25 答疑区要回这个用法）
+			// 可以只查某一个频道
 			// 用自动补全只列本服统计活跃度的频道（频道类型的选项会列出全部频道，这里只显示允许的）
 			Options: []*discordgo.ApplicationCommandOption{{
 				Type: discordgo.ApplicationCommandOptionString, Name: optActivityChannel, Description: "只查询特定频道的活跃度（可选）",

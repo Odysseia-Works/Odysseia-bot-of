@@ -1,4 +1,4 @@
-// Package tpbselfrole 把 TPB（旧 bot）的自助身份组申请和创作者审核数据离线导入到本 bot 的数据库。
+// Package tpbselfrole 把 TPB 的自助身份组申请和创作者审核数据离线导入到本 bot 的数据库。
 //
 // 导入这些（都可以重复跑，不会重复写）：
 //
@@ -9,7 +9,7 @@
 //	活跃度        user_activity / daily_user_activity → activity_total / activity_daily（只导一次）
 //	创作者审核    creator_review_approvals → creator_approvals（只导一次）
 //
-// 不导：已经结束的申请和发放记录、留任询问（TPB 线上全关着）、告警。它们留在 TPB 的数据文件里备查。
+// 不导：已经结束的申请和发放记录、留任询问、告警。它们留在 TPB 的数据文件里备查。
 package tpbselfrole
 
 import (

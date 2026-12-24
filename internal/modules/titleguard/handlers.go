@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 
@@ -33,7 +35,7 @@ var capsFor = map[string][]string{
 	"权限": {kindReview, kindOverride, kindDict, kindSettings, kindAlert},
 }
 
-// capName 能力表动作 → 旧 bot 的能力名
+// capName 能力表动作 → title-guard 的能力名
 var capName = map[string]string{kindReview: "复核", kindOverride: "覆盖", kindDict: "词表", kindSettings: "设置", kindAlert: "接警"}
 
 var capAction = map[string]string{"复核": kindReview, "覆盖": kindOverride, "词表": kindDict, "设置": kindSettings, "接警": kindAlert}
@@ -1441,22 +1443,38 @@ func (s *service) autoMapAll(ctx context.Context, g, forumID string) (string, er
 	return strings.Join(out, "\n"), nil
 }
 
-// download 读 Discord 附件（限 2MB）
-func download(ctx context.Context, url string) ([]byte, error) {
-	if !strings.HasPrefix(url, "https://cdn.discordapp.com/") && !strings.HasPrefix(url, "https://media.discordapp.net/") {
+// attachmentHTTP 下载词典附件：30 秒超时，不跟随重定向（只认 Discord CDN 本身的回应）
+var attachmentHTTP = &http.Client{
+	Timeout:       30 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+const maxDictBytes = 2 << 20
+
+// download 读 Discord 附件（限 2MB）；主机必须完全等于 Discord 的附件服务器
+func download(ctx context.Context, raw string) ([]byte, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || (u.Host != "cdn.discordapp.com" && u.Host != "media.discordapp.net") {
 		return nil, errors.New("只接受 Discord 附件")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := attachmentHTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("下载附件失败")
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("下载附件失败：HTTP %d", res.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(res.Body, 2<<20))
+	b, err := io.ReadAll(io.LimitReader(res.Body, maxDictBytes+1))
+	if err != nil {
+		return nil, errors.New("下载附件失败")
+	}
+	if len(b) > maxDictBytes {
+		return nil, errors.New("附件超过 2MB")
+	}
+	return b, nil
 }

@@ -1,14 +1,14 @@
-// Package archive 是自动归档：接替 The Archive BOT（github.com/moonfanz/archive-bot）。
-// 主服现在跑的是它 2026-03 的版本（提交 350c684），行为照那一版，由单独的「归档 bot」进程跑。
+// Package archive 是自动归档，行为与 The Archive BOT（github.com/moonfanz/archive-bot）兼容，
+// 由单独的「归档 bot」进程跑。
 //
 // 每隔 archive.interval（默认 15 分钟）对配置里的每个服务器跑一轮（每个服务器的设置见 config/archive_extra.go）：
 //   - 拉全服活跃帖子；
-//   - 超过 archive.inactive_after 没动静的归档（原 bot 3 月版没有这条，归档 bot 里用 inactive_off 关掉）；
+//   - 超过 archive.inactive_after 没动静的归档（可以用 inactive_off 关掉，只按上限挤）；
 //   - 全服活跃帖超过上限（默认 900）时挤掉超出的数量：优先归档频道的帖子先走（不看活跃度），其余从最久没动静的开始；
 //   - 新帖保护：保护频道里创建不满 protect_new 的帖子不归档；
 //   - 黑名单（exclude）频道、类别下的帖子、锁定的帖子不归档，但都计入总数；
 //   - top_link 开着时，非优先频道的帖子归档前先删掉旧的回顶消息，再发一条「🚀 回到顶部」；
-//   - 置顶帖不归档，被归档了立刻恢复；每 48 小时保活一次（keepalive_message 开着时发一条消息再删，和原 bot 一样）；
+//   - 置顶帖不归档，被归档了立刻恢复；每 48 小时保活一次（keepalive_message 开着时发一条消息再删）；
 //   - 置顶帖发言管理（pinned_moderation）：帖主、管理员、豁免身份组和用户以外的人在置顶帖里说话会被删，
 //     每轮再补查一遍最近 3 天的消息；
 //   - 每轮在报告频道发报告；启动时在 startup_channel 发「已启动」。
@@ -193,7 +193,7 @@ func (m *Module) runGuildWith(ctx context.Context, rt *core.Runtime, g *config.G
 }
 
 // markUnmanageable 给 bot 在上级频道里没有「管理子区」或「读消息历史」权限的帖子打上 NoPerm
-// （原 bot 11-19 版：无权限跳过，不归档但照样占全服名额），返回这些上级频道（报告里提示补权限用）。
+// （无权限的跳过，不归档但照样占全服名额），返回这些上级频道（报告里提示补权限用）。
 func (m *Module) markUnmanageable(ctx context.Context, rt *core.Runtime, g *config.Guild, threads []Thread) []string {
 	me := botID(rt)
 	if me == "" || rt.S.State == nil {
@@ -232,7 +232,7 @@ func (m *Module) markUnmanageable(ctx context.Context, rt *core.Runtime, g *conf
 	return parents
 }
 
-// unarchivePinned 活跃列表里如果有已经归档的置顶帖（原 bot：「发现已归档的置顶帖，进行激活」），取消归档。
+// unarchivePinned 活跃列表里如果有已经归档的置顶帖，取消归档。
 func (m *Module) unarchivePinned(ctx context.Context, rt *core.Runtime, g *config.Guild, chans []*discordgo.Channel, res *result) {
 	no := false
 	for _, c := range chans {
@@ -324,7 +324,7 @@ func (m *Module) keepAlive(ctx context.Context, rt *core.Runtime, g *config.Guil
 				"guild": g.ID, "thread": t.ID, "name": t.Name,
 			})
 		}
-		sleep(ctx, 2*time.Second) // 原 bot 每个置顶帖之间停 2 秒
+		sleep(ctx, 2*time.Second) // 每个置顶帖之间停 2 秒
 	}
 }
 
@@ -439,7 +439,7 @@ func saveBump(ctx context.Context, rt *core.Runtime, threadID string, at time.Ti
 	}
 }
 
-// startupNotice 原 bot 启动时在 MAIN_ADMIN_CHANNEL_ID 发「✅ 名字 已启动 (时间)」。
+// startupNotice 启动时在启动通知频道发「✅ 名字 已启动 (时间)」。
 func (m *Module) startupNotice(rt *core.Runtime) {
 	ch := rt.Cfg.Archive.StartupChannel
 	if ch == "" {

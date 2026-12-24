@@ -247,7 +247,7 @@ func TestStoreFlow(t *testing.T) {
 	}
 }
 
-// tpbSchema 是 TPB controlledInvite.sqlite 的表结构（照 TPB 源码）。
+// tpbSchema 是 TPB controlledInvite.sqlite 的表结构（按 TPB 源码）。
 const tpbSchema = `
 CREATE TABLE ci_configs (main_guild_id TEXT NOT NULL, sub_guild_id TEXT NOT NULL, sub_invite_channel_id TEXT, entry_channel_id TEXT, entry_message_id TEXT,
   log_channel_id TEXT, invite_max_age_seconds INTEGER NOT NULL DEFAULT 900, cooldown_seconds INTEGER NOT NULL DEFAULT 10800,

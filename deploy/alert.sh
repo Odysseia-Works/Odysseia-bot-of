@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 往告警 webhook 发一条消息（体检 M1、H1）。webhook 地址放在 /etc/odysseia-bot/alert.env 的 ALERT_WEBHOOK_URL
+# 往告警 webhook 发一条消息。webhook 地址放在 /etc/odysseia-bot/alert.env 的 ALERT_WEBHOOK_URL
 # （root 所有，600；用 deploy/set-alert.sh 填）。消息格式是 Discord webhook 的 {"content": ...}。
 # 没配地址就只写系统日志。同一件事 15 分钟内只发一次，防止 bot 反复重启时刷屏。
 #

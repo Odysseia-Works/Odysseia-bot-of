@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 定时备份 bot 数据（体检 H1）。由 odysseia-bot-backup.timer 每 6 小时跑一次，失败由 OnFailure 发告警。
+# 定时备份 bot 数据。由 odysseia-bot-backup.timer 每 6 小时跑一次，失败由 OnFailure 发告警。
 #
 # 备份什么：/var/lib/odysseia-bot 下所有 *.db（用 sqlite3 .backup，bot 运行中也是一致的快照，并做 integrity_check），
 #           以及 tpb-data 目录（TPB 旧数据，基本不变：内容有变化才重新打包，最新一份一直保留）。

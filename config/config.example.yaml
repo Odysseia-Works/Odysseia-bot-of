@@ -15,12 +15,14 @@
 # 这个示例把 archive、threadclean 交给单独的归档实例（instance: archive，见 config/archive.example.yaml），
 # 所以这里不写这两个模块，否则会占住模块锁。
 # verify（答题验证）要先准备好题库和缓冲区身份组，准备好后加进 modules。
-modules: [punish, midtier, roles, threads, backtop, manage, fourword, creator, voting, botmsg, selfmod, invite, stats, contest, autodelete]
+modules: [punish, midtier, roles, threads, backtop, manage, fourword, creator, voting, botmsg, selfmod, invite, stats, contest, autodelete, summary]
 # 以下模块默认没开，要用时加进上面的 modules：
 #   forumtitle  /论坛标题（权限见 grants 的「论坛标题」）
+#   invitelog   进服、退服播报（见下面的 invite_log）
 #   rotation    分管身份组轮替 /分管轮替、/呼唤蛙人（见文件末尾 role_rotation）。开了以后在 Discord 里用 /分管轮替 创建配置、添加通知/招募频道
 #   election    募选（见文件末尾 election）
 #   titleguard  标题规范（见文件末尾 title_guard）
+#   ticket      工单：入口面板、私密工单频道、归档导出、平台举报转开单（见文件末尾 ticket）
 
 aliases:
   # 服务器
@@ -164,16 +166,16 @@ grants:
       ban:       {}
       unban:     {approval: direct}
       ban_batch: {}   # /管理 批量永封（一次最多 200 人，本人确认）
-      aff_punish:   {}   # 面板「aff 处罚」：按以前的 aff 次数自动定档（档位见文件末尾 aff）
-      aff_backfill: {}   # 面板「aff 补录」：只记 1 次，不处罚
-      # 没给 kick：处罚面板里就不列出踢出
+      aff_punish:   {}   # 处罚面板违规类型「aff」：按以前的 aff 次数自动定档（档位见文件末尾 aff）
+      aff_backfill: {}   # /查记录 查人时的「补记 1 次 aff」：只记 1 次，不处罚
+      # kick: {}   # 给了以后处罚面板里多出「踢出」「踢出并删最近 1 天 / 7 天消息」（不封禁；处理被盗的号用）。不写就不列出
       revoke:    {approval: direct}
       history:   {approval: direct}
       delete_message: {approval: direct}
       delete_first_post: {approval: second, approvals: 3}   # 删帖子首楼和删帖一样，要 3 位别的管理同意
       purge:     {max_targets: 100}
-      role_add:  {roles: [风纪委员, 反商业化委员会, 答疑协管, 记者, 赛事委员会, 秘书组], approval: direct}
-      role_remove: {roles: [风纪委员, 反商业化委员会, 答疑协管, 记者, 赛事委员会, 秘书组], approval: direct}
+      role_add:  {roles: [风纪委员, 反商业化委员会, 答疑协管, 记者, 赛事委员会, 秘书组, 提案执行监理, 提案议事督导], approval: direct}
+      role_remove: {roles: [风纪委员, 反商业化委员会, 答疑协管, 记者, 赛事委员会, 秘书组, 提案执行监理, 提案议事督导], approval: direct}
       thread_lock: {approval: direct}
       thread_unlock: {approval: direct}
       thread_archive: {approval: direct}
@@ -184,6 +186,7 @@ grants:
       thread_kick: {approval: direct}
       thread_mute: {approval: direct}
       message_pin: {approval: direct}
+      embed_restore: {approval: direct}   # /嵌入恢复：任何消息被点 × 隐藏的嵌入都能恢复，能撤回，直接执行，记 BOT监控室
       channel_rename: {approval: direct}
 
   # 荣誉身份组（见 honor_roles）只给 admin：维护名单、给/摘荣誉组（用批量身份组）、改荣誉组的领取规则。
@@ -200,23 +203,24 @@ grants:
       history:   {approval: direct}
       thread_lock: {scope: [聊天论坛], approval: direct}
 
-  # 反商业化委员会的处罚只有四字（下面「四字」那条）和 aff，在 /中层 面板里只看得到这几项，
-  # 其他中层看不到这几项。不给禁言、警告、申请封禁。
+  # 反商业化委员会：禁言、警告期走下面「中层」那条；aff、四字是处罚面板的违规类型，
+  # 四字恢复、aff 补录在 /查记录 查人时的按钮。不给封禁、申请封禁。
   - name: 反商业化委员会
     roles: [反商业化委员会]
     actions:
       delete_message: {approval: direct}
       delete_first_post: {approval: second, approvals: 3}
       history:     {approval: direct}
-      aff_punish:   {}   # aff 阶梯处罚：在 /中层 面板里，本人确认即执行
+      aff_punish:   {}   # 违规类型「aff」：本人确认即执行
       aff_backfill: {}
 
-  # 中层处罚（/中层）：面板和 /处罚 一样，只有禁言（可同时警告）、警告、解除禁言、查记录。
+  # 中层处罚：右键「处罚」、/中层 处罚 打开的处罚面板（和管理组同一个），中层只有禁言（可带警告期）、单纯警告期；
+  # 提前解除在留痕区、/查记录 的记录按钮上（mid_untimeout）。不给封禁、踢出、申请封禁。
   # 这里是上限（谁看得到 /中层、确认方式）；真正能用还要身份组在数据库的中层可用名单里，
   # 禁言、警告的时长上限也在数据库里（初始值见文件末尾 mid_tier，之后管理组在 /中层配置 改），这里不用写 max。
   # 本人确认即执行，不要别人同意。
   - name: 中层
-    roles: [风纪委员]
+    roles: [风纪委员, 反商业化委员会]
     actions:
       mid_timeout:   {}
       mid_warn:      {}
@@ -244,6 +248,16 @@ grants:
       mid_timeout:    {max: 1d, scope: [答疑区]}
       mid_untimeout:  {scope: [答疑区], approval: direct}
       channel_rename: {scope: [答疑区], approval: direct}
+
+  # /答疑组禁言 成员 时长 [原因] [图片] [警告天数]：答疑组专用的禁言指令，不弹面板。
+  # qa_timeout 禁言（可同时警告），qa_warn 只警告、禁言时附加警告；代码里的硬上限是禁言 7 天、警告 30 天，max 可以再收紧。
+  # approval: direct 提交即执行；不写就是本人确认一次。可以加 scope 限定频道。
+  - name: 答疑组禁言
+    roles: [答疑AI]
+    actions:
+      qa_timeout: {max: 7d, approval: direct}
+      qa_warn:    {max: 30d, approval: direct}
+      qa_ban:     {}   # /答疑组永封：理由固定「有效答题处罚满 3 次」，不删消息，本人确认一次
 
   - name: 记者
     roles: [记者]
@@ -281,6 +295,7 @@ grants:
       thread_delete:  {own_thread: true}
       slowmode:       {own_thread: true, approval: direct}
       message_pin:    {own_thread: true, approval: direct}
+      embed_restore:  {own_thread: true, approval: direct}   # /嵌入恢复：只限自己帖子的首楼（代码里再限首楼）
       thread_rename:  {own_thread: true, approval: direct}
 
   # /管理 下的服务器级操作，以及 /处罚 面板「种类」里的四字处罚、四字恢复。
@@ -291,8 +306,9 @@ grants:
       invites_resume: {approval: direct}    # /管理 开门
       role_bulk:      {max_targets: 200}    # /管理 身份组 批量操作（先看预览再确认）。可以加 roles: [...] 限定只能批量动哪些组
       channel_grant:  {}                    # /管理 频道授权：一次给最多 200 人在频道加/收回 看频道、发消息、附加文件、读历史（本人确认）。可加 scope: [...] 限定频道
-      fourword_punish:  {approval: direct}    # /处罚 面板 → 四字处罚
-      fourword_restore: {approval: direct}    # /处罚 面板 → 四字恢复
+      forum_retag:    {}                    # /管理 论坛换标签：把论坛里所有带旧标签的帖子换成新标签，已归档的也换（本人确认）。可加 scope: [...] 限定论坛
+      fourword_punish:  {approval: direct}    # 处罚面板违规类型「四字」
+      fourword_restore: {approval: direct}    # /查记录 查人时的「四字恢复」
 
   # /中层 锁帖、/中层 解锁：给非管理组的身份组在指定论坛锁帖。
   # 管理组在上面「管理组」条目里已经有不限频道的 thread_lock / thread_unlock。
@@ -302,7 +318,7 @@ grants:
       thread_lock:   {scope: [聊天论坛], approval: direct}
       thread_unlock: {scope: [聊天论坛], approval: direct}
 
-  # 四字（/处罚 面板的「四字处罚」「四字恢复」）。
+  # 四字（处罚面板的违规类型「四字」；四字恢复在 /查记录 查人时的按钮）。
   - name: 四字
     roles: [反商业化委员会]
     actions:
@@ -349,6 +365,7 @@ grants:
       botmsg_send_ping: {}
       botmsg_edit:      {}
       call_everyone:    {}   # /机器人消息 呼叫所有人
+      notify_push:      {}   # /机器人消息 推送通知：@ 一个通知身份组（notify_roles 里的）。可以用 scope 限定频道、per_hour 限次数
 
   # 通知身份组自助领取。成员点入口按钮自己勾选，不用确认。
   - name: 通知身份组自助
@@ -391,9 +408,29 @@ grants:
       invite_blacklist: {approval: direct}   # 黑名单添加、移除
       invite_toggle:    {}                   # 开关
 
+  # 频道总结（/总结 频道内容｜预设 …｜讨论预设 …｜接口 …）。
+  # summary_run：总结、管自己的预设、用讨论预设；summary_admin：还能删任何人的预设；summary_discussion：存、删讨论预设。
+  # summary_api：在 DC 里用弹窗自己填 AI 接口（地址、密钥、模型），密钥加密存库（想用自己的 AI 接口时用）。
+  # 总结类动作不弹确认卡（approval 不起作用）；要限次数可以加 per_hour，比如 summary_run: {per_hour: 5}。
+  - name: 频道总结
+    roles: [提案执行监理, 提案议事督导, 秘书组, 监察组]
+    actions:
+      summary_run: {}
+      summary_discussion: {}
+      summary_api: {}
+
+  - name: 频道总结管理
+    roles: [管理组, admin1, admin2]
+    actions:
+      summary_run: {}
+      summary_admin: {}
+      summary_discussion: {}
+      summary_api: {}
+
   # ---- 搬石公投（成员自助管理投票：/搬石公投、右键消息「搬石公投」）----
   # 发起删除：已验证、admin1；发起禁言、严肃禁言：再加 议员、创作者。
   # 只能在 scope 列出的频道（和它们下面的帖子）里用：使用指令的频道、目标消息所在的频道都要在里面。
+  # scope 只是初始值：管理组在 /管理 搬石公投 配置 的面板里加减频道后，以数据库里的名单为准（两个动作共用一份）。
   # approval: direct：投票本身就是审核，够票直接执行，不弹确认卡。
   - name: 搬石公投 删除
     roles: [已验证, admin1]
@@ -423,7 +460,7 @@ grants:
     actions:
       selfmod_mute: {approval: direct, scope: *selfmod_channels}
       selfmod_archive_view: {approval: direct}
-  # /搬石公投 配置（只读）、黑名单。
+  # /搬石公投 配置（看设置，并在面板里改频道、冷却、消息时间限制，直接生效、BOT监控室留记录）、黑名单。
   - name: 搬石公投 管理
     roles: [管理组, admin1, admin2]
     actions:
@@ -500,6 +537,36 @@ grants:
     roles: [管理组]
     actions:
       titleguard_alert: {approval: direct}
+  # 工单（ticket 模块）。「工单管理员」＝有 ticket_close 的人，全部操作都能做；
+  # 处理组（类型的 target_role_groups）只能在自己的工单里召唤用户、转接，所以这两项要给到所有处理组。
+  # 成员提交工单不看能力表（谁能提交哪种类型看 ticket.types 的 submitter_role_groups）。
+  - name: 工单管理员
+    roles: [管理组, admin1, admin2]
+    actions:
+      ticket_panel:       {}   # /工单 发布入口面板、重发管理面板
+      ticket_config:      {}   # /工单 下载、上传、重载配置，查看哈希
+      ticket_summon_role: {}
+      ticket_summon_user: {}
+      ticket_transfer:    {}
+      ticket_close:       {}   # 关闭并归档（工单频道里的确认卡）
+      ticket_delete:      {}   # 归档后删频道
+  # 提案入口通行（模块 proposalgate）：在「提案沟通」工单里用 /提案许可 给当事人发、撤销许可，发布提案入口面板。
+  - name: 提案许可
+    roles: [管理组, admin1, admin2]
+    actions:
+      proposal_permit: {}
+  # 许愿区（模块 wishboard）：wish_manage 发布入口面板、撤下愿望、代为结愿、移出冒险者；wish_claim_large 认领「大型工程」。
+  # 许愿、认领「建设合作」是全体成员都能用的，不用写在这里。
+  - name: 许愿区
+    roles: [管理组, admin1, admin2]
+    actions:
+      wish_manage:      {}
+      wish_claim_large: {}
+  - name: 工单处理组
+    roles: [风纪委员, 监察组]
+    actions:
+      ticket_summon_user: {}
+      ticket_transfer:    {}
 
 offices:
   # 互不兼任：同一组里的身份组，一个人只能有一个
@@ -560,10 +627,10 @@ offices:
 #                  daily_messages + active_days 一天发够多少条的天数
 #   max_members    名额上限。现任只算经 bot 发出去的（含导入的），加上待审核的
 #   cooldown       投票被拒后多久不能再申请
-#   bundle         配套身份组，通过时一并发；到期、任期满收回时，不再由别的组带着的配套组一并收回
+#   bundle         配套身份组，通过时一并发；到期、卸任时，不再由别的组带着的配套组一并收回
 #   creator        作品条件：申请时填作品链接。reactions 首楼不重复反应数；min_post_age、sources 不写用 creator_review 的
 #   expire_after   发放后多久自动收回（私信本人、记日志）
-#   term           任期轮换：ask_every 每隔多久私信问留任/卸任（不回复照旧留任），max 到期自动卸任、公示、私信说可以重新申请
+#   term           任期：ask_every 每隔多久私信问留任/卸任。点留任从点击时重新计期，不回复照旧留任，不会自动卸任
 #   announce       领取、卸下的公示发到哪：不写＝任命公示区，off＝不公示，或者写频道（可以是子区，比如「XX 任免公示」）。
 #                  职务组（分类「中层」）标题叫任命/卸任公示，其他组叫身份组领取/卸下
 #   dm_approved / dm_rejected  通过、被拒时私信本人的话，可以用 {roleLabel} {roleName} {applicantMention} {cooldownDays} {cooldownNotice}
@@ -625,7 +692,7 @@ role_apply:
     announce: off
     no_exit: true
 
-  # 中层职务（分类「中层」）：管理组投票 3 支持 / 3 反对，30 天问一次留任、60 天轮换，互不兼任（见 offices.exclusive）。
+  # 中层职务（分类「中层」）：管理组投票 3 支持 / 3 反对，30 天问一次留任，不会自动卸任，互不兼任（见 offices.exclusive）。
   记者:
     category: 中层
     label: 记者
@@ -638,7 +705,7 @@ role_apply:
     reject_votes: 3
     prerequisite: [资深成员]
     bundle: [秘书组]
-    term: {ask_every: 30d, max: 60d}
+    term: {ask_every: 30d}
     announce: 记者任免公示
 
   赛事委员会:
@@ -652,7 +719,7 @@ role_apply:
     reject_votes: 3
     prerequisite: [资深成员]
     bundle: [秘书组]
-    term: {ask_every: 30d, max: 60d}
+    term: {ask_every: 30d}
     dm_approved: "🎉 恭喜！你申请的身份组 {roleLabel} 已通过审核。职责说明和培训资料见：https://discord.com/channels/200000000000000004/200000000000000066"
     announce: 赛事委员会任免公示
 
@@ -669,7 +736,7 @@ role_apply:
     reject_votes: 3
     prerequisite: [资深成员]
     bundle: [提案议事督导, 秘书组]
-    term: {ask_every: 30d, max: 60d}
+    term: {ask_every: 30d}
     dm_approved: "🎉 恭喜！你申请的身份组 **{roleLabel}** 已通过审核。职责说明和培训资料见：https://discord.com/channels/200000000000000004/200000000000000101"
     announce: 提案议事督导任免公示
 
@@ -684,7 +751,7 @@ role_apply:
     approve_votes: 3
     reject_votes: 3
     prerequisite: [资深成员]
-    term: {ask_every: 30d, max: 60d}
+    term: {ask_every: 30d}
     announce: 风纪委员任免公示
 
   反商业化委员会:
@@ -697,7 +764,7 @@ role_apply:
     approve_votes: 3
     reject_votes: 3
     prerequisite: [社区建设者]
-    term: {ask_every: 30d, max: 60d}
+    term: {ask_every: 30d}
     announce: 反商业化委员会任免公示
 
   # 暂停招募（paused）的例子。不设 term：留任问询、截止后自动卸任、空缺公开招募由分管轮替模块
@@ -790,32 +857,61 @@ approval:
   # 「本人确认即执行」的操作没有第二人把关，这里给被盗或滥权的账号加天花板。
   per_hour:
     ban: 10
+    kick: 10               # 踢出（「踢出并删消息」也算在这里面，是同一个动作）
+    unban: 20              # 解封（含 /查记录 的按 ID 解封）
     timeout: 30
     purge: 10
     ban_batch: 2           # 批量永封（一次最多 200 人）
     role_bulk: 3           # 批量加减身份组（一次最多 200 人）
     mid_timeout: 30        # 中层禁言
     mid_warn: 30           # 中层警告
+    qa_timeout: 30         # /答疑组禁言
+    qa_warn: 30            # /答疑组禁言 只警告
+    qa_ban: 5              # /答疑组永封
     aff_punish: 20         # aff 处罚
     fourword_punish: 20    # 四字处罚
+    forum_retag: 5         # 论坛换标签（一次改整个论坛的帖子）
+    summary_run: 6         # /总结（每次拉几千条消息、调一次 AI）
   # 每人 24 小时内累计最多动多少人（按确认卡上的名单人数算）。超过就拒绝、提示找超管；超管（super_users）不受限。
   daily_targets:
     ban_batch: 500
   # 删了恢复不了的特殊情形，不管能力表写的什么，都要再有几位别的管理在待批准频道同意：
-  #   ban_delete_messages 封禁（含批量永封）时选了顺便删消息；purge_all_guild 冲水选了全服务器范围
+  #   ban_delete_messages 封禁（含批量永封）时选了顺便删消息；purge_all_guild 冲水选了全服务器范围，或者范围大（超过 5 个频道、选了类别、往前删超过 31 天或全部历史）
+  #   kick_delete_messages 踢出时选了顺便删消息（不写＝本人确认即执行）
   # 删帖、删帖子首楼写在上面能力表里（thread_delete、delete_first_post 的 approvals）。
   escalate:
     ban_delete_messages: 3
+    kick_delete_messages: 3
     purge_all_guild: 3
 
-# 处罚：禁言、警告、踢出、封禁执行后，在发起操作的频道发一句公开提示
+# 处罚：禁言、警告、封禁执行后，在发起操作的频道发一句公开提示
 # （如「🔇 @某人 因「刷屏」被禁言 1 小时。请注意遵守社区规则。」，不会 @ 提醒任何人）。
 # 申请封禁、解除类不发；发起频道就是公示频道时也不发。不写默认开。
 punish:
   channel_notice: true
-
-# 处罚面板里可选的理由
-reasons: [人身攻击, 刷屏, 不良内容, 商业化, 引战, 其他]
+  # 处罚面板最上面的「违规类型」。表单里默认空白，下面的处罚种类、禁言时长、警告期、理由都能直接手填；
+  # 选了违规类型，留空的格子提交时按这里补上（填了的以填的为准），确认卡上看得到，点「改」弹回的表单里就是补好的数。
+  # 之后加条目只改这里（最多 25 条，Discord 下拉上限），部署带 --sync-config。
+  #   name         下拉里显示的名字，也是理由留空时的默认理由（不能重复，最长 100 字）
+  #   type         normal（默认）：按 mute / warn；有 mute＝「禁言 + 警告期」，只写 warn＝「单纯警告期」
+  #                aff：按这个人以前的 aff 次数自动定处罚（档位见下面 aff:），还要能力表有 aff_punish
+  #                four_word：四字处罚（设置见下面 four_word:），还要能力表有 fourword_punish
+  #   mute / warn  禁言时长、警告期（只有 normal 写）。禁言最长 365 天（超过 Discord 28 天的由 bot 到期前自动续超时）；中层还受 /管理 中层配置 的上限管
+  #   roles        谁在面板里看得到这一条；不写＝所有能打开处罚面板的人
+  #   description  下拉里的小字说明（可选），不写自动写成「禁言 2 天 + 警告期 14 天」
+  presets:
+    - name: 寻求付费服务
+      mute: 2d
+      warn: 14d
+      roles: [反商业化委员会, 管理组, admin1, admin2]
+    - name: 公开讨论第三方
+      mute: 3d
+      warn: 30d
+      roles: [反商业化委员会, 管理组, admin1, admin2]
+    - name: aff（推广 / 返利链接）
+      type: aff
+    - name: 四字（服务器标签违规）
+      type: four_word
 
 # 自动归档：不活跃的帖子自动归档，活跃帖数超过上限时挤掉最不活跃的。
 # 这个示例交给单独的归档实例（instance: archive，见 config/archive.example.yaml）负责，这里不开，避免两边抢。
@@ -834,7 +930,7 @@ archive:
 back_to_top:
   enabled: true
 
-# aff 阶梯处罚（处罚面板「aff 处罚」）：按这个人以前的有效 aff 次数
+# aff 阶梯处罚（处罚面板的违规类型「aff」）：按这个人以前的有效 aff 次数
 # （所有服务器合计，撤销的不算）选档，次数超过档数用最后一档。mute 不写＝不禁言，warn 不写＝不警告。
 #   default_reason  默认理由；dm_note 私信里的说明；next_tip 下一档提示（{next} 换成下一档内容）；repeat_tip 多次违规的提示
 aff:
@@ -846,7 +942,7 @@ aff:
   next_tip: 如果再次发布带 aff、返利性质的内容，处罚会升级为：{next}。
   repeat_tip: 你已经多次因 aff 被处罚，如果继续违规，管理组会从重处理。
 
-# 四字处罚（服务器标签违规）。入口是 /处罚 面板「种类」里的两项：
+# 四字处罚（服务器标签违规）。四字处罚是处罚面板的违规类型「四字」，四字恢复是 /查记录 查人时的按钮：
 # 四字处罚：摘掉 normal_role、换上 penalty_role，禁言 mute、同时警告 warn，并在 public_channel @ 对方发 message。
 # 四字恢复：摘掉 penalty_role、加回 normal_role。谁能用看 grants 里的 fourword_punish / fourword_restore。
 four_word:
@@ -917,6 +1013,22 @@ controlled_invite:
       ban_unknown_join: true
       blacklist_owner_on_misuse: true
 
+# 进服、退服播报（模块 invitelog，默认没开：要用时把 invitelog 加进最上面的 modules，再去掉下面的注释）。
+# 有人进服，在 join_channel 发一条：谁进来了、第几次加入、首次和上一次加入的时间，
+# 是谁邀请的、用的哪个邀请链接、邀请人一共邀请了多少人（只算第一次进服的人）；走服务器专属链接进来的写专属链接。
+# 有人退服，在 leave_channel 发一条：这次待了多久、当初是怎么进来的。播报不 @ 任何人。
+# Discord 不告诉 bot 新成员用的是哪个链接，bot 靠对比每个链接的使用次数来判断，所以：
+#   - bot 要有「管理服务器」权限（读邀请列表和专属链接要用），两个频道里要能发消息；
+#   - 同一两秒内有几个人用不同的链接进来时分不清谁用了哪个，播报里会注明「可能配错了人」；
+#   - bot 没在线时进来的人对不上链接，播报写「没查到」。
+# 进服记录从开启那天记起。silent: true 是只记录不播报：从别的邀请统计 bot 换过来时先并行跑几天对数据，再关掉它。
+# invite_log:
+#   guilds:
+#     - guild: 主服
+#       join_channel: 进服播报频道
+#       leave_channel: 退服播报频道
+#       silent: false
+
 # 频道自动删消息：下面的频道里，除了 bot、keep_roles 的身份组、keep_users 的人，
 # 其他人发的消息 bot 直接删掉（只删不提示，不拔发言权限，成员照样能用搜索 bot 的斜杠指令）。
 # 可以写任意多个频道，每个频道各写保留的身份组；改了重启生效。要停用某个频道就删掉那一项。
@@ -926,6 +1038,24 @@ auto_delete:
   - channel: 角色卡搜索频道
     keep_roles: [BOT维护员, 管理组, admin1, admin2]
 
+# 频道总结（/总结）。AI 接口是 OpenAI 兼容的 /chat/completions。
+# 给接口的办法，按顺序找，先找到哪个用哪个：
+#   0. 发起人自己用「/总结 我的接口 设置」填的（按 DC 用户 ID 记，只对本人生效，能用 summary_run 的人都能设）。
+#   1. 有 summary_api 的身份组在 DC 里用「/总结 接口 设置」弹窗自己填（密钥用 SUMMARY_SECRET_KEY 加密存库，
+#      服务器上先跑一次 deploy/set-summary-secret.sh 生成钥匙）。这时下面这段可以不写。
+#   2. 写下面这段，密钥放环境变量 SUMMARY_API_KEY（deploy/set-summary-key.sh）。
+# 不写这段时，条数、天数等用默认值（3000 条、30 天、预设 5 个、等 10 分钟）。
+# summary:
+#   base_url: "https://api.openai.com/v1"   # AI 接口地址（到 /v1 为止）
+#   model: deepseek-v4-flash                 # 默认模型
+#   models: [deepseek-v4-flash, glm-5.3]     # 成员能填的模型；不写＝不限
+#   max_messages: 3000        # 一次最多拉多少条
+#   default_days: 30          # 没填开始时间时往回看几天
+#   max_days: 30              # 时间范围最多几天
+#   max_private_presets: 5    # 每人私有预设上限
+#   max_public_presets: 5     # 全服公开预设上限
+#   timeout: 10m              # 等 AI 回复最多多久
+
 # 搬石公投（成员自助管理投票）。谁能发起、在哪些频道用写在上面 grants 的 selfmod_delete / selfmod_mute。
 # 票数门槛、禁言时长、投票时长写在代码里：北京时间 8～23 点是白天；删除 白天 5 个⚠️、夜晚 3 个；
 # 禁言 白天 10 个🚫起、夜晚 7 个，先禁 10 分钟、每多 1 票加 3 分钟；严肃禁言门槛是禁言的 1.5 倍（白天 15、夜晚 11），
@@ -934,6 +1064,8 @@ auto_delete:
 #   archive_view_role  /搬石公投 归档查看权限 自助领取、退出的身份组；不写＝不开放自助领取
 #   message_max_age    只能对多久以内的消息发起；0＝不限
 #   cooldowns          每人发起成功一次后要等多久
+# message_max_age、cooldowns（和上面 scope 的频道）只是初始值：还没在 Discord 里改过时跟着配置文件走，
+# 管理组在 /管理 搬石公投 配置 的面板里改过以后，以数据库为准，改这里不再起作用（面板上的「恢复配置文件的值」可以改回来）。
 self_moderation:
   guild: 主服
   archive_channel: 受限频道
@@ -979,7 +1111,8 @@ role_rotation:
 # 并列规则、结算二次确认、候选池对接（API 地址、config_id、岗位名、定时拉取）都存在数据库里，
 # 用 /募选管理 配置 改，默认都是空的。谁能用看上面 grants 的 election_*。
 # 候选池 API 的 Token 只从环境变量读：在 /etc/odysseia-bot/env 里写 ELECTION_APPROVED_API_TOKEN=…（不要写进这个文件），
-# 可选 ELECTION_APPROVED_API_BASE（API 地址，面板里没填时用）、ELECTION_APPROVED_API_GUILD_ID。默认都不设：
+# 可选 ELECTION_APPROVED_API_BASE（API 地址，面板里没填时用）、ELECTION_APPROVED_API_GUILD_ID。
+# 防 SSRF：面板里填的 API 基址只能是 https，主机要等于 ELECTION_APPROVED_API_BASE 的主机，或在 ELECTION_APPROVED_API_HOSTS（逗号分隔）里。默认都不设：
 # 没有 Token 时 /募选管理 导入候选池 改为解析当前频道里的名单消息。
 election:
   test_mode: false   # true＝注册 /募选测试、停掉候选池自动拉取。只在测试服开
@@ -1012,3 +1145,153 @@ title_guard:
     # stream: true
     # key_credential: titleguard_llm_key
     # key_env: TITLEGUARD_LLM_API_KEY
+
+# 工单（模块 ticket）。默认关；要用的话 enabled 改 true，并把 ticket 加进上面的 modules。只在 primary 服务器生效。
+# 成员在入口面板（/工单 发布入口面板）点按钮 → 选类型 → 填表单 → 二次确认 → bot 在 category_id 下建私密频道「工单-编号」，
+# 投诉人和该类型的处理组看得到；处理完由管理员关闭，整个频道导出成离线网页发到归档频道，再选择删掉频道。
+# 编号记在归档频道里的「[投诉计数]已发布N」消息上（第一次用前手动发一条「[投诉计数]已发布0」），计数格式与 OdysseiaTicketBot 相同，两个 bot 可以并行跑、不会撞号。
+# bot 要能读别人发的消息内容（计数消息、归档导出、平台收件）：Discord 开发者后台要打开 Message Content Intent。
+# 这一段（除了 enabled 和 intake_*）也可以在 Discord 里用 /工单 下载配置、上传配置 整段换掉。
+ticket:
+  enabled: false
+  category_id: "200000000000000301"        # 工单频道建在这个分类下
+  archive_channel_id: "200000000000000302" # 归档文件发到这里，编号也记在这里
+  # archive_concurrent_limit: 2   # 同时最多归档几个频道
+  # media_budget_mb: 32           # 归档时离线保存的图片、头像总共最多多少 MB，0＝不限
+  # single_image_max_mb: 0        # 单张图片最大多少 MB，0＝不限
+  # upload_limit_mb: 0            # 归档文件最大多少 MB，不写＝按服务器加成等级（10/50/100）
+  # open_per_hour: 5              # 每人每小时最多开几个工单，-1＝不限
+  templates:
+    # 头部消息。可用 {complainant_mention} {type_label} {type_emoji} {timestamp} {ticket_number} {form_section} {custom_section}
+    channel_header: |-
+      📌 {complainant_mention} 提交了一份投诉
+      🎫 工单编号：工单-{ticket_number}
+      📋 投诉类型：{type_emoji} {type_label}
+      📅 时间：{timestamp}
+      {form_section}
+      {custom_section}
+    form_field_format: "**{label}**：{value}"
+    # 二次确认上的责任提示（类型自己写了 responsibility_notice 就用类型的；两边都没写时显示醒目的「未配置」）
+    default_responsibility_notice: 请确认你提交的内容适合上述处理组阅读。如涉及敏感信息，请评估是否适合上述处理组查看。
+    default_responsibility_notice_en: Please make sure the content you submit is appropriate for the handling team listed above.
+  # 身份组分组：类型里按 id 引用；header_blocks、notify_message 里写 {@id} 会 @ 这一组的全部身份组
+  role_groups:
+    - {id: management, label: 管理组, label_en: Management Team, role_ids: [管理组]}
+    - {id: discipline, label: 风纪委员, label_en: Moderation Team, role_ids: [风纪委员]}
+    - {id: super_admin, label: 超级管理员, label_en: Super Administrators, role_ids: [admin1, admin2]}
+  types:
+    - id: personal_attack
+      label: 人身攻击投诉
+      label_en: Personal Attack Report
+      emoji: ⚔️
+      description: 针对人身攻击行为进行投诉
+      detail_description: 请在表单中尽可能提供被投诉人的信息和相关证据（如消息链接、截图等）。
+      target_role_groups: [management, discipline]   # 处理组：建单后谁能进频道
+      pin_role_groups: [management, discipline]      # 其中哪些组能标注消息（要在 target_role_groups 里）
+      # submitter_role_groups: [management]          # 只有这些组能在入口看到并提交；不写＝所有人
+      header_blocks:
+        - 📢 通知 **管理组** {@management} 协助处理
+      # notify_channel_id: "200000000000000303"      # 建单后往这里发一条通知（和 notify_message 一起写）
+      # notify_message: "{type_emoji} {type_label}，请前往 {channel} 处理"
+      form_fields:   # 最多 5 项；short 最多 200 字，paragraph 最多 1000 字；required 不写＝必填
+        - {key: target, label: 被投诉人, placeholder: 请输入被投诉人的用户名或ID, style: short}
+        - {key: description, label: 详细描述, style: paragraph}
+        - {key: evidence, label: 证据链接（可选）, style: short, required: false}
+    - id: impeachment
+      label: 弹劾管理组
+      emoji: ⚖️
+      description: 对管理组发起弹劾
+      target_role_groups: [super_admin]   # 只有超级管理员看得到，被弹劾的管理看不到
+      pin_role_groups: [super_admin]
+      office_notify: false                # 不发办公厅通知
+      responsibility_notice: 本投诉仅超级管理员可见，被弹劾的管理不会收到通知。
+      form_fields:
+        - {key: target, label: 弹劾对象, style: short}
+        - {key: reason, label: 弹劾理由, style: paragraph}
+    # 平台内容举报：平台经收件频道转来开单，不在入口面板里列出（hidden）。字段 key 和平台约定好的，不要改。
+    - id: platform_report
+      label: 平台内容举报
+      emoji: 🛰️
+      hidden: true
+      target_role_groups: [management]
+      pin_role_groups: [management]
+      header_blocks:
+        - 📢 通知 **管理组** {@management}
+      form_fields:
+        - {key: target, label: 被举报的内容, style: short, required: false}
+        - {key: link, label: 链接, style: paragraph, required: false}
+        - {key: reason, label: 举报理由, style: short, required: false}
+        - {key: description, label: 具体说明, style: paragraph, required: false}
+        - {key: evidence, label: 截图, style: paragraph, required: false}
+  # 建单后在「办公厅」发一条通知并开同名子区（类型可用 office_notify: false 单独关掉）
+  office:
+    enabled: false
+    # channel_id: "200000000000000304"
+  # 平台举报收件（只认配置文件）：只处理 intake_sender_id 这个账号在 intake_channel_id 里发的消息。两项要一起写。
+  # intake_channel_id: "200000000000000305"
+  # intake_sender_id: "200000000000000306"
+
+# 禁删频道：这些频道（写类别就管到下面所有论坛和帖子）里，bot 的删帖和删帖子首楼谁都用不了，admin 也不行。
+# 用来保护提案区这类要留档的地方。删普通楼层、冲水照旧。不写＝不限制。
+# no_delete: [提案类别]
+
+# 论坛 bug 反馈帖同步成 GitHub issue（模块 issuesync，要写进 modules）。整段不写＝不开。
+# 开发服不用写进 guilds：模块只看这里的 guild、forum。GitHub 用 GitHub App 登录，
+# App ID 和私钥用 deploy/set-github-key.sh 填（不进配置）。
+# 用两个 App：主 App 只给 Issues 读写，装在 targets 的仓库；存图 App 只给 Contents 读写，只装在 assets_repo（set-github-key.sh assets）。
+# issue_sync:
+#   guild: "200000000000000400"          # 开发服
+#   forum: "200000000000000401"          # bug反馈 论坛
+#   targets:                             # 第一个是默认仓库
+#     - {key: web, repo: your-org/web, name: 前端, tags: [前端]}
+#     - {key: api, repo: your-org/api, name: 后端, tags: [后端], keywords: [登录, 验证码, 上传失败, "500", 接口]}
+#   assets_repo: your-org/issue-assets   # 存图的私有仓库；不写＝图片只放 DC 链接（一天左右失效）
+#   label: dc-bug
+#   pin_emoji: "📌"                      # 别人的补充点了这个反应才同步；帖主的补充自动同步
+#   operators: {users: [], roles: []}    # 能点「改到前端/后端」「并到 #N」的人（super_users 也能）
+#   resolved_tags: [已解决]              # 补开旧帖时跳过带这些标签的
+#   fixed_tag: 已解决                    # issue 修好关掉后给帖子加的标签；不写＝不加
+#   since: "2025-01-01T00:00:00Z"        # 只同步这以后发的帖子；不写＝第一次启动的时间
+#   backfill_days: 14                    # since 之前这么多天的未解决旧帖也补开
+#   backfill_dry_run: true               # 补开先只在日志列清单
+#   poll: 2m
+#   close_poll: 5m
+#   footer: "修好后在 PR 里写 `Fixes #编号`。"   # issue 正文末尾的说明；不写＝「由 Discord 论坛自动同步。」
+
+# 提案入口通行（模块 proposalgate）：提案提交面板（StellariaPact 的，不改它）挪进一个平时看不到的单独频道 entry_channel；
+# 成员先开「提案沟通」工单（工单 bot 不改）找管理组，管理在工单里用 /提案许可 发放 给当事人发一张许可，
+# 当事人在本 bot 的提案入口面板（/提案许可 发布入口面板）上填工单号，bot 单独给他 entry_channel 的查看权限；
+# 他的新提案出现在 watch_channels（提案预审频道）里就收回权限，一张许可只能进一次。
+# 上线前：建好 entry_channel（@everyone 关查看，本 bot 要有「管理权限」），把提交面板挪进去，填好 entry_channel 再改 enabled。
+proposal_gate:
+  enabled: false
+  # entry_channel: "提案提交频道 ID"
+  watch_channels: ["提案预审频道 ID"]
+  ticket_categories: ["工单类别 ID"]   # 只在这个类别下、频道名「工单-编号」的频道里能发许可
+  permit_ttl: 7d    # 发了许可多久不用就作废
+  access_ttl: 24h   # 进了提交频道多久没发提案就自动收回
+
+# 许愿区（模块 wishboard）：成员在入口面板填表，bot 在 forum 里代发愿望帖；认领前只有 bot 和有 wish_manage 的人能发言（其他消息自动删，不锁帖，锁了成员点不了按钮），
+# 有人认领后开放讨论，许愿人结愿后锁帖归档。
+# 上线前：建好许愿论坛（@everyone 能看、能在帖子里发言，关掉「发帖」；本 bot 要有 查看、发帖、发消息、管理帖子、管理频道），
+# 填好 forum 再改 enabled，重启后 bot 会自动发一个置顶的入口帖（要重发用 /许愿区 发布入口面板）。状态和类型标签 bot 会自己补。
+wish_board:
+  enabled: false
+  # forum: "许愿论坛频道 ID"
+  coop_channel: "交流合作区频道 ID"   # 交流合作区：创作合作、其他合作指到这里
+  max_open: 3   # 每人同时最多占用几个许愿名额（待认领、执行中都算）
+
+# 主服和分服身份组同步监控（模块 rolesync）。平时的同步由别的 bot 按事件做，会漏；这里定时把两边成员列一遍对照，
+# 对不上的发 BOT监控室，管理用 /身份组同步 修复（以主服为准，只改分服，动手前逐人再查）。
+# 自动修复默认全关，用 /身份组同步 自动修复 按组打开；一次要改的人超过 auto_limit 就不动，只报告。
+# fix：both 补发、摘除都行（默认），add、remove 只许一个方向，none 只报告（管理权限组）。
+# warn: true 是警告组：退出主服的人、60 天内重进过主服的人不摘。
+role_sync:
+  enabled: false
+  target: 分服
+  interval: 24h
+  auto_limit: 50
+  pairs:
+    - {name: 已验证, main: "主服身份组 ID", target: "分服身份组 ID"}
+    - {name: 被警告者, main: "主服身份组 ID", target: "分服身份组 ID", warn: true}
+    - {name: 管理组, main: "主服身份组 ID", target: "分服身份组 ID", fix: none}

@@ -13,16 +13,16 @@ type MidTier struct {
 	// AllowedRoles 能用 /中层 的身份组（TPB 的 discipline_allowed_roles）。
 	// 还要在 grants 里有 mid_timeout / mid_warn / mid_untimeout 才真的能用（能力表是上限，这个名单是开关）。
 	AllowedRoles []string `yaml:"allowed_roles"`
-	// MaxTimeout 中层禁言上限，不写 28 天（TPB 的默认值），最多 28 天（Discord 上限）。
+	// MaxTimeout 中层禁言上限，不写 28 天（TPB 的默认值），最多 365 天（和处罚禁言上限一样）。
 	MaxTimeout Duration `yaml:"max_timeout"`
 	// MaxWarn 中层警告上限，不写 28 天（TPB 的默认值）。
 	MaxWarn Duration `yaml:"max_warn"`
 }
 
-// 中层上限的默认值和范围（和 TPB 一样：默认 28 天；禁言不超过 Discord 的 28 天）。
+// 中层上限的默认值和范围（和 TPB 一样默认 28 天；禁言最多 365 天，超过 Discord 28 天的由 bot 自动续超时）。
 const (
 	DefaultMidLimit  = 28 * 24 * time.Hour
-	MaxMidTimeout    = 28 * 24 * time.Hour
+	MaxMidTimeout    = MaxMute
 	MaxMidWarn       = 365 * 24 * time.Hour
 	MinMidLimit      = time.Minute
 	midConfigAction  = "mid_config"
@@ -52,7 +52,7 @@ func MidLimitProblem(timeout, warn time.Duration) string {
 	case timeout < MinMidLimit || warn < MinMidLimit:
 		return "上限至少 1 分钟"
 	case timeout > MaxMidTimeout:
-		return "禁言上限不能超过 28 天（Discord 限制）"
+		return "禁言上限不能超过 365 天"
 	case warn > MaxMidWarn:
 		return "警告上限不能超过 365 天"
 	}

@@ -6,8 +6,9 @@
 //	右键消息 →「搬石公投」，再选删除、禁言还是极端不适
 //
 // 门槛、时长写死在 logic.go。另外：
-//   - 谁能发起、能在哪些频道用写在能力表（selfmod_delete / selfmod_mute 的 roles 和 scope），
-//     冷却、消息时间限制、归档频道写在配置文件 self_moderation 里，「配置」子指令只读查看；
+//   - 谁能发起写在能力表（selfmod_delete / selfmod_mute 的 roles），归档频道写在配置文件 self_moderation 里；
+//   - 能在哪些频道用、冷却、消息时间限制：配置文件（能力表 scope、self_moderation）只是初始值，
+//     管理组在「配置」子指令的面板里改，存在数据库里（settings.go）；
 //   - 投票通过后的删除、禁言走 rt.RunApproved（投票通过即批准，执行前再查一次发起人的权限、暂停开关）；
 //   - 投票、冷却、黑名单、禁言到期时间都存在数据库里，重启后照样数票、到期照样解禁。
 package selfmod
@@ -18,6 +19,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
@@ -46,7 +48,7 @@ const (
 	optUser    = "用户"
 	optDays    = "时长"
 	optReason  = "原因"
-	envImport  = "SELFMOD_IMPORT_TPB" // TPB 的 data 目录，启动时把黑名单、冷却、进行中的投票和禁言搬过来
+	envImport  = "SELFMOD_IMPORT_TPB" // TPB 的 data 目录，启动时把黑名单、冷却、进行中的投票和禁言导进来
 	idPrefix   = "selfmod"            // 新旧 custom_id 都以它开头（TPB 的是 selfmod_…）
 	idPick     = "selfmod:p:"         // 右键后选类型：selfmod:p:<d|m|s>:<频道>:<消息>
 	idCancel   = "selfmod:x"
@@ -57,6 +59,9 @@ const (
 )
 
 type Module struct{ core.Base }
+
+// starting 正在发起投票的（服务器:用户:类型）。
+var starting sync.Map
 
 func New() *Module { return &Module{} }
 
@@ -86,7 +91,7 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 				sub(subView, "自己领取或退出归档频道的查看权限",
 					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: optOp, Description: "领取还是退出", Required: true,
 						Choices: []*discordgo.ApplicationCommandOptionChoice{{Name: "领取", Value: opAdd}, {Name: "退出", Value: opRemove}}}),
-				sub(subConfig, "（管理组）看搬石公投的配置"),
+				sub(subConfig, "（管理组）看、改搬石公投的频道和冷却"),
 				sub(subBan, "（管理组）管理搬石公投黑名单",
 					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: optOp, Description: "要做什么", Required: true,
 						Choices: []*discordgo.ApplicationCommandOptionChoice{{Name: "添加", Value: "add"}, {Name: "移除", Value: "remove"},
@@ -108,6 +113,7 @@ func (m *Module) Start(ctx context.Context, rt *core.Runtime) {
 		rt.Log.Error("搬石公投建表失败", "err", err)
 		return
 	}
+	startSettings(ctx, rt)
 	if dir := os.Getenv(envImport); dir != "" {
 		n, err := importTPB(ctx, st, dir, func(g string) bool { return rt.Cfg.Guild(g) != nil }, time.Now())
 		if err != nil {
@@ -154,7 +160,7 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 	case subView:
 		m.cmdArchiveView(ctx, rt, i, o.String(optOp))
 	case subConfig:
-		m.cmdConfig(ctx, rt, i)
+		openSettings(ctx, rt, i)
 	case subBan:
 		m.cmdBlacklist(ctx, rt, i, o)
 	default:
@@ -230,6 +236,10 @@ func (m *Module) HandleComponent(ctx context.Context, rt *core.Runtime, i *disco
 	}
 	if i.Member == nil || i.Member.User == nil {
 		rt.ReplyEphemeral(i, "❌ 这条指令要在服务器里用，私信里用不了。")
+		return true
+	}
+	if strings.HasPrefix(id, idCfg) {
+		handleSettings(ctx, rt, i, id)
 		return true
 	}
 	switch {
@@ -368,7 +378,7 @@ func (m *Module) preCheck(ctx context.Context, rt *core.Runtime, i *discordgo.In
 	if err != nil {
 		return "❌ 出错了，稍后再试。"
 	}
-	if left := cooldownLeft(cooldownOf(cfg.Cooldowns, typ), last, now); left > 0 {
+	if left := cooldownLeft(cooldownOf(settingsOf(rt, i.GuildID).Cooldowns(), typ), last, now); left > 0 {
 		return fmt.Sprintf("❌ 你的%s还在冷却，**%s** 后再来吧。", cooldownLabel(typ), hm(left))
 	}
 	return ""
@@ -419,6 +429,20 @@ func (m *Module) submit(ctx context.Context, rt *core.Runtime, i *discordgo.Inte
 	}
 	kind := kindFor(typ)
 	actor := core.SubjectOf(i.Member)
+	// 同一个人同一类投票一次只处理一个：冷却是发起成功后才记的，中间隔着好几次 Discord 请求，
+	// 不挡的话同时点几下都能过冷却检查
+	lock := i.GuildID + ":" + actor.UserID + ":" + typ
+	if _, busy := starting.LoadOrStore(lock, true); busy {
+		say("❌ 你有一个同类投票正在发起，等它完成再试。")
+		return
+	}
+	defer starting.Delete(lock)
+	if last, err := storeOf(rt).lastUsed(ctx, i.GuildID, actor.UserID, typ); err == nil {
+		if left := cooldownLeft(cooldownOf(settingsOf(rt, i.GuildID).Cooldowns(), typ), last, time.Now()); left > 0 {
+			say(fmt.Sprintf("❌ 你的%s还在冷却，**%s** 后再来吧。", cooldownLabel(typ), hm(left)))
+			return
+		}
+	}
 	// 当前频道要在能力表的范围里
 	if d, err := check(ctx, rt, actor, kind, i.GuildID, i.ChannelID, nil); err != nil {
 		say("❌ 出错了，稍后再试。")
@@ -458,8 +482,9 @@ func (m *Module) submit(ctx context.Context, rt *core.Runtime, i *discordgo.Inte
 		say("❌ 不能对自己的消息发起投票。")
 		return
 	}
-	if old, hours := tooOld(rt.Cfg.SelfMod.MessageMaxAge.D(), msg.Timestamp, now); old {
-		say(fmt.Sprintf("❌ 这条消息是 %d 小时前发的，太久了：只能对 %s 内的消息投票。", hours, limitText(rt.Cfg.SelfMod.MessageMaxAge.D())))
+	maxAge := settingsOf(rt, i.GuildID).MessageMaxAge()
+	if old, hours := tooOld(maxAge, msg.Timestamp, now); old {
+		say(fmt.Sprintf("❌ 这条消息是 %d 小时前发的，太久了：只能对 %s 内的消息投票。", hours, limitText(maxAge)))
 		return
 	}
 	// 目标消息所在频道也要在范围里
@@ -559,7 +584,7 @@ func (m *Module) cmdCooldown(ctx context.Context, rt *core.Runtime, i *discordgo
 	var b strings.Builder
 	b.WriteString("**🕐 你的冷却**\n\n")
 	for _, row := range []struct{ typ, icon string }{{typeDelete, "🗑️"}, {typeMute, "🔇"}, {typeSerious, "🚨"}} {
-		cd := cooldownOf(rt.Cfg.SelfMod.Cooldowns, row.typ)
+		cd := cooldownOf(settingsOf(rt, i.GuildID).Cooldowns(), row.typ)
 		last, _ := st.lastUsed(ctx, i.GuildID, i.Member.User.ID, row.typ)
 		b.WriteString(cooldownLine(row.icon, cooldownLabel(row.typ), cd, last, now))
 	}
@@ -591,16 +616,10 @@ func (m *Module) cmdArchiveView(ctx context.Context, rt *core.Runtime, i *discor
 	rt.Propose(ctx, i, &core.Action{Kind: kindArchiveView, RoleID: role, Extra: map[string]string{"op": op}})
 }
 
-// ---- 配置（只读） ----
+// ---- 配置 ----
 
-func (m *Module) cmdConfig(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate) {
-	if !rt.CheckOnly(ctx, i, &core.Action{ID: core.NewID(), Kind: kindConfig}) {
-		return
-	}
-	rt.ReplyEphemeral(i, configText(rt.Cfg, time.Now()))
-}
-
-func configText(cfg *config.Config, now time.Time) string {
+// configText 配置面板的文字。set 是现在生效的可改设置（频道、冷却、时限）。
+func configText(cfg *config.Config, set Settings, now time.Time) string {
 	s := cfg.SelfMod
 	if !s.Enabled() {
 		return "❌ 这个服务器还没开搬石公投。"
@@ -610,23 +629,18 @@ func configText(cfg *config.Config, now time.Time) string {
 		r = rules{Test: s.Test.Threshold, Duration: s.Test.VoteDuration.D()}
 	}
 	var b strings.Builder
-	b.WriteString("**⚙️ 搬石公投配置**（写在配置文件里，要改请改配置文件后重启 bot）\n\n")
+	b.WriteString("**⚙️ 搬石公投配置**\n频道、冷却、消息时间限制可以用下面的选择器和按钮改，马上生效，BOT监控室会留记录；发起身份组、门槛写在配置文件里。\n\n")
 	for _, k := range []string{kindDelete, kindMute} {
-		roles, scope := grantSummary(cfg, k)
-		fmt.Fprintf(&b, "**%s：** 身份组 %s；频道 %s\n", config.ActionLabel(k), orNone(roles, "<@&%s>"), orAll(scope))
+		roles, _ := grantSummary(cfg, k)
+		fmt.Fprintf(&b, "**%s：** 身份组 %s\n", config.ActionLabel(k), orNone(roles, "<@&%s>"))
 	}
-	cd := func(d config.Duration) string {
-		if d <= 0 {
-			return "无"
-		}
-		return config.HumanDuration(d.D())
-	}
-	fmt.Fprintf(&b, "**冷却：** 删除 %s · 禁言 %s · 严肃禁言 %s\n", cd(s.Cooldowns.Delete), cd(s.Cooldowns.Mute), cd(s.Cooldowns.SeriousMute))
-	if s.MessageMaxAge > 0 {
-		fmt.Fprintf(&b, "**消息时间限制：** %s\n", limitText(s.MessageMaxAge.D()))
+	fmt.Fprintf(&b, "**冷却：** 删除 %s · 禁言 %s · 严肃禁言 %s\n", limitShort(set.Delete), limitShort(set.Mute), limitShort(set.Serious))
+	if set.MaxAge > 0 {
+		fmt.Fprintf(&b, "**消息时间限制：** %s\n", limitText(set.MessageMaxAge()))
 	} else {
 		b.WriteString("**消息时间限制：** 无\n")
 	}
+	fmt.Fprintf(&b, "**来源：** %s\n", sourceText(set))
 	if s.ArchiveChannel != "" {
 		fmt.Fprintf(&b, "**归档频道：** <#%s>\n", s.ArchiveChannel)
 	} else {
@@ -639,6 +653,15 @@ func configText(cfg *config.Config, now time.Time) string {
 		timeMode(now), r.deleteThreshold(now), r.muteThreshold(now), muteBaseMin, mutePerVoteMin, r.seriousBase(now), config.HumanDuration(r.voteDuration()))
 	if s.Test != nil {
 		b.WriteString("⚠️ 现在是测试模式（self_moderation.test），门槛不是线上的值。\n")
+	}
+	// 频道放最后：名单长了只截掉频道，不截掉上面的设置
+	b.WriteString("\n")
+	if len(configScope(cfg)) == 0 {
+		b.WriteString("**频道：** 全服（能力表没限频道，下面的名单不起作用）\n")
+	} else if len(set.Channels) == 0 {
+		b.WriteString("**频道：** ⚠️ 名单是空的，哪个频道都不能发起\n")
+	} else {
+		fmt.Fprintf(&b, "**频道（%d 个）：** %s\n", len(set.Channels), orNone(set.Channels, "<#%s>"))
 	}
 	return truncRunes(b.String(), 1900)
 }
@@ -673,13 +696,6 @@ func orNone(ids []string, f string) string {
 		out[n] = fmt.Sprintf(f, id)
 	}
 	return strings.Join(out, " ")
-}
-
-func orAll(ids []string) string {
-	if len(ids) == 0 {
-		return "全服"
-	}
-	return orNone(ids, "<#%s>")
 }
 
 // ---- 黑名单 ----

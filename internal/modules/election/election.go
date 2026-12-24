@@ -121,7 +121,11 @@ func storeOf(rt *core.Runtime) *electionStore {
 	return st
 }
 
-var sharedHTTP = &http.Client{Timeout: apiTimeout}
+// sharedHTTP 不跟随重定向：3xx 当失败（防止白名单主机被跳到内网地址，也免得 Token 跟着跳）
+var sharedHTTP = &http.Client{
+	Timeout:       apiTimeout,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
 
 func runnerOf(rt *core.Runtime) *runner { return &runner{rt: rt, st: storeOf(rt), http: sharedHTTP} }
 

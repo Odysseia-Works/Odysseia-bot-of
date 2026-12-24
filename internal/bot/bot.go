@@ -6,13 +6,18 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
 
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/cmdperm"
+	"github.com/Odysseia-Works/Odysseia-bot-of/internal/config"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/core"
+	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/issuesync"
+	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/roles"
 )
 
 type Bot struct {
@@ -27,15 +32,19 @@ type Bot struct {
 
 	// HeartbeatURL 外部心跳网址（healthchecks.io 风格），空＝不发。
 	HeartbeatURL string
+
+	// 每人的交互节流（见 dispatch）
+	throttle *core.Throttle
 }
 
 func New(rt *core.Runtime, modules ...core.Module) *Bot {
-	return &Bot{rt: rt, modules: modules, owner: map[string]core.Module{}, registered: map[string][]*discordgo.ApplicationCommand{}}
+	return &Bot{rt: rt, modules: modules, owner: map[string]core.Module{}, registered: map[string][]*discordgo.ApplicationCommand{}, throttle: core.NewThrottle(20, time.Second)}
 }
 
-// Intents 只开用得到的：服务器、成员（同步和自动收回身份组要用）、消息（帖子活跃度）、封禁。
+// Intents 只开用得到的：服务器、成员（同步和自动收回身份组要用）、消息（帖子活跃度）、封禁、
+// 邀请（进服播报要知道新建了哪些邀请链接；不是特权 intent，不用在开发者后台另开）。
 const Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMembers | discordgo.IntentsGuildMessages |
-	discordgo.IntentsGuildBans
+	discordgo.IntentsGuildBans | discordgo.IntentsGuildInvites
 
 func (b *Bot) Run(ctx context.Context) error {
 	s := b.rt.S
@@ -134,14 +143,50 @@ func (b *Bot) registerCommands() error {
 	// 只注册成服务器命令（立刻生效，也不会出现在别的服务器）
 	for _, g := range b.rt.Cfg.Guilds {
 		got, err := b.rt.S.ApplicationCommandBulkOverwrite(appID, g.ID, cmds)
+		if slim := withoutExtraMenus(cmds); err != nil && len(slim) < len(cmds) {
+			// 消息右键菜单超过 5 个时，万一 Discord 不收（文档写的上限是 15 个），去掉可有可无的那几个再注册一次，
+			// 不能因为一个右键菜单让整个 bot 起不来。去掉的功能都另有斜杠指令。
+			b.rt.Log.Warn("注册命令失败，去掉多出来的右键菜单再试", "guild", g.Key, "dropped", extraMenus, "err", err)
+			got, err = b.rt.S.ApplicationCommandBulkOverwrite(appID, g.ID, slim)
+			if err == nil {
+				b.rt.Audit(g.ID, fmt.Sprintf("⚠️ 注册指令时 Discord 没收下全部右键菜单，这次先不注册：%v（对应的斜杠指令照常能用）", extraMenus))
+			}
+		}
 		if err != nil {
 			return fmt.Errorf("在服务器 %s 注册命令失败：%w", g.Key, err)
 		}
 		b.registered[g.ID] = got
-		b.rt.Log.Info("命令已注册", "guild", g.Key, "count", len(cmds))
+		b.rt.Log.Info("命令已注册", "guild", g.Key, "count", len(got))
 	}
 	b.clearGlobalCommands(appID)
 	return nil
+}
+
+// legacyMenuLimit Discord 以前每个应用每个服务器最多 5 个消息右键菜单（现在文档写 15 个）。
+const legacyMenuLimit = 5
+
+// extraMenus 超过旧上限后才加的消息右键菜单：注册不上时可以先不要（都另有斜杠指令）。
+var extraMenus = []string{"编辑机器人消息"}
+
+// withoutExtraMenus 消息右键菜单超过旧上限时，去掉 extraMenus 里的那几个。没超过原样返回。
+func withoutExtraMenus(cmds []*discordgo.ApplicationCommand) []*discordgo.ApplicationCommand {
+	n := 0
+	for _, c := range cmds {
+		if c.Type == discordgo.MessageApplicationCommand {
+			n++
+		}
+	}
+	if n <= legacyMenuLimit {
+		return cmds
+	}
+	out := make([]*discordgo.ApplicationCommand, 0, len(cmds))
+	for _, c := range cmds {
+		if c.Type == discordgo.MessageApplicationCommand && slices.Contains(extraMenus, c.Name) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // clearGlobalCommands 删掉这个应用的全局命令。本程序只注册服务器命令；全局命令都是旧程序（TPB）留下的，
@@ -173,8 +218,18 @@ func (b *Bot) dispatch(ctx context.Context, i *discordgo.InteractionCreate) {
 			b.rt.ReplyEphemeral(i, "出错了，已记录。")
 		}
 	}()
-	// 只处理配置里的服务器
+	// 只处理配置里的服务器。例外：issue 同步在开发服（不在 guilds 里）的回复带按钮；bot 发到私信里的按钮（没有 GuildID）。
+	// 两种都只放行自己的按钮。
 	if i.GuildID == "" || b.rt.Cfg.Guild(i.GuildID) == nil {
+		if !issueSyncComponent(b.rt.Cfg, i) && !dmComponent(i) {
+			return
+		}
+	}
+	// 每人连点上限：攒 20 次、每秒补 1 次（成员能用的入口大多没有冷却，每点一次都有 Discord 请求和写库）。
+	// 输入联想不算（每敲一个字来一次）；超管不限。超了只回一句私密提示，不进模块。
+	if u := clicker(i); i.Type != discordgo.InteractionApplicationCommandAutocomplete && u != nil &&
+		!b.rt.Cfg.IsSuper(u.ID) && b.throttle != nil && !b.throttle.Allow(u.ID) {
+		b.rt.ReplyEphemeral(i, "操作太快了，请过几秒再试。")
 		return
 	}
 	switch i.Type {
@@ -232,4 +287,34 @@ func (b *Bot) permLoop(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// issueSyncComponent 是不是开发服里 issue 同步回复上的按钮。
+func issueSyncComponent(cfg *config.Config, i *discordgo.InteractionCreate) bool {
+	if i.Type != discordgo.InteractionMessageComponent || !cfg.IssueSync.Enabled() || i.GuildID != cfg.IssueSync.Guild {
+		return false
+	}
+	return strings.HasPrefix(i.MessageComponentData().CustomID, issuesync.ComponentPrefix)
+}
+
+// dmPrefixes 会发到私信里的按钮：任期问询的留任 / 卸任，加上别的模块用 core.AllowDMComponent 登记的。
+// 私信里点的没有 GuildID、没有 Member，处理它们的模块要自己用 i.User 认人；别的按钮在私信里一律不理。
+var dmPrefixes = []string{roles.TermKeepPrefix, roles.TermQuitPrefix}
+
+// dmComponent 是不是私信里点了允许在私信里用的按钮。
+func dmComponent(i *discordgo.InteractionCreate) bool {
+	if i.Type != discordgo.InteractionMessageComponent || i.GuildID != "" {
+		return false
+	}
+	id := i.MessageComponentData().CustomID
+	has := func(p string) bool { return strings.HasPrefix(id, p) }
+	return slices.ContainsFunc(dmPrefixes, has) || slices.ContainsFunc(core.DMComponentPrefixes(), has)
+}
+
+// clicker 谁点的：服务器里是 Member.User，私信里是 User。
+func clicker(i *discordgo.InteractionCreate) *discordgo.User {
+	if i.Member != nil {
+		return i.Member.User
+	}
+	return i.User
 }

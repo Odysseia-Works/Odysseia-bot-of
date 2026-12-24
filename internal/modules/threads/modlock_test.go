@@ -76,3 +76,23 @@ func TestModLockNoop(t *testing.T) {
 		t.Errorf("确认卡不对：%v", lines)
 	}
 }
+
+func TestThreadOpNotice(t *testing.T) {
+	at := time.Unix(1795392000, 0)
+	lock := &core.Action{ID: "abc125", Kind: "thread_lock", ActorID: "42", Reason: "不符合分区发帖规则"}
+	e := ThreadOpNotice(lock, at, byMod)
+	if e.Title != "🔒 帖子已被管理组锁定" || e.Footer.Text != "thread-moderation:abc125" ||
+		e.Description != "原因：不符合分区发帖规则\n处理人：<@42>（管理组）\n时间：<t:1795392000:F>\n\n这个帖子已经锁定，之后只有管理能在这里发言。" {
+		t.Errorf("锁帖公示不对：%+v", e)
+	}
+	lock.Reason = ""
+	e = ThreadOpNotice(lock, at, byOwner)
+	if e.Title != "🔒 帖子已被帖主锁定" || !strings.HasPrefix(e.Description, "原因：（未填写）\n处理人：<@42>（帖主）") {
+		t.Errorf("没填原因的锁帖公示不对：%+v", e)
+	}
+	unlock := &core.Action{ID: "abc126", Kind: "thread_unlock", ActorID: "42"}
+	e = ThreadOpNotice(unlock, at, byMod)
+	if e.Title != "🔓 帖子已被管理组解锁" || strings.Contains(e.Description, "原因") {
+		t.Errorf("解锁公示不对：%+v", e)
+	}
+}

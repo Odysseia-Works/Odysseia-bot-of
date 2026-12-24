@@ -2,7 +2,7 @@
 Description=odysseia-bot 类脑管理 bot
 After=network-online.target
 Wants=network-online.target
-# 10 分钟内起不来 5 次（比如线上配置被改坏，-check 一直失败）就停下并告警，不再无限重启（体检 M1）
+# 10 分钟内起不来 5 次（比如线上配置被改坏，-check 一直失败）就停下并告警，不再无限重启
 StartLimitIntervalSec=10min
 StartLimitBurst=5
 OnFailure=odysseia-bot-alert@%n.service
@@ -14,7 +14,7 @@ Group=odysseia-bot
 WorkingDirectory=/var/lib/odysseia-bot
 # 其他密钥（DISCORD_CLIENT_SECRET、HEARTBEAT_URL）放在这个文件里（root 所有，600），不进 git
 EnvironmentFile=/etc/odysseia-bot/env
-# bot token 走 systemd 凭据（体检 L4）：不进进程环境，/proc/<pid>/environ 读不到。文件 root 所有、600，用 set-token.sh 填。
+# bot token 走 systemd 凭据：不进进程环境，/proc/<pid>/environ 读不到。文件 root 所有、600，用 set-token.sh 填。
 LoadCredential=discord_token:/etc/odysseia-bot/discord_token
 Environment=BOT_CONFIG=/etc/odysseia-bot/config.yaml
 Environment=BOT_DB=/var/lib/odysseia-bot/bot.db
@@ -45,6 +45,8 @@ RestrictNamespaces=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 CapabilityBoundingSet=
 ReadWritePaths=/var/lib/odysseia-bot
+# 可选的附件处理目录（没建也不影响启动）
+ReadWritePaths=-/var/lib/odysseia-media
 UMask=0077
 
 [Install]

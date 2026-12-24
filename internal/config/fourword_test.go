@@ -45,7 +45,7 @@ four_word:
 		"four_word: {public_channel: 小黑屋, normal_role: 已验证, penalty_role: 没这个组, message: x, mute: 3d, warn: 14d}":             "既不是 ID 也不在 aliases 里",
 		"four_word: {public_channel: 小黑屋, normal_role: 已验证, penalty_role: 已验证, message: x, mute: 3d, warn: 14d}":              "不能相同",
 		"four_word: {public_channel: 小黑屋, normal_role: 已验证, penalty_role: 被警告者, message: x, mute: 3d, warn: 14d}":             "不能和被警告者身份组相同",
-		"four_word: {public_channel: 小黑屋, normal_role: 已验证, penalty_role: BANNED, message: x, mute: 29d, warn: 14d}":          "不超过 28 天",
+		"four_word: {public_channel: 小黑屋, normal_role: 已验证, penalty_role: BANNED, message: x, mute: 366d, warn: 14d}":         "不超过 365 天",
 		"four_word: {public_channel: 小黑屋, normal_role: 已验证, penalty_role: BANNED, message: x, mute: 3d}":                      "警告时长要大于 0",
 		"four_word: {public_channel: 小黑屋, normal_role: 已验证, penalty_role: BANNED, mute: 3d, warn: 14d}":                       "固定话术",
 		"four_word: {normal_role: 已验证, penalty_role: BANNED, message: x, mute: 3d, warn: 14d}":                                "公示频道",

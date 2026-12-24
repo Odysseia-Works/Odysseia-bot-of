@@ -12,11 +12,11 @@ import (
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/core"
 )
 
-// 报告照主服现在跑的 archive-bot 11-19 版（23c12ef）的「归档报告」：
+// 每轮巡检发一份「归档报告」，格式与 archive-bot 的归档报告兼容：
 // 归档策略、活跃池水位（清理前 ➔ 清理后 / 1000 和余量）、特殊帖占比、本次归档明细、巡检耗时，
 // 字段：清理后可归档活跃帖时间分布 + Top 5 频道、本次归档跨度与样本、权限跳过提示、置顶帖消息审计。
-// 失败另发一条红色嵌入。原 bot 每轮都发，这里也每轮都发。
-// 和原 bot 不同的一处：样本里写上帖子名，报告频道里看不到那个帖子的人不会只看到「未知」。
+// 失败另发一条红色嵌入。
+// 样本里写上帖子名，报告频道里看不到那个帖子的人不会只看到「未知」。
 
 var cst = time.FixedZone("UTC+8", 8*3600)
 
@@ -37,7 +37,7 @@ func reportEmbed(g *config.Guild, res *result) *discordgo.MessageEmbed {
 	p := res.plan
 	now := time.Now()
 
-	// 试运行时「成功」按计划算，好跟原 bot 的报告直接对照。
+	// 试运行时「成功」按计划算。
 	done := res.archived
 	if res.dryRun {
 		done = p.Archive
@@ -143,7 +143,7 @@ func reportEmbed(g *config.Guild, res *result) *discordgo.MessageEmbed {
 	return e
 }
 
-// errorEmbed 归档失败另发一条红色嵌入（原 bot：「错误: 部分帖子归档操作失败」，最多 15 条）。
+// errorEmbed 归档失败另发一条红色嵌入（「错误: 部分帖子归档操作失败」，最多 15 条）。
 func errorEmbed(res *result) *discordgo.MessageEmbed {
 	if res == nil || len(res.archiveFail) == 0 {
 		return nil
@@ -210,7 +210,7 @@ func poolText(res *result, done []Planned, remaining int, now time.Time) string 
 	return truncate(strings.Join(lines, "\n"), 1024)
 }
 
-// sampleText 本次归档的最后活跃跨度（最老 ➔ 最新）和样本：不超过 8 个全列，否则前 4 + 后 4（原 bot 一样）。
+// sampleText 本次归档的最后活跃跨度（最老 ➔ 最新）和样本：不超过 8 个全列，否则前 4 + 后 4。
 func sampleText(done []Planned, limit int, set config.ArchiveSettings, now time.Time) string {
 	if len(done) == 0 {
 		return ""

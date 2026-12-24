@@ -2,8 +2,10 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -14,7 +16,7 @@ import (
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/core"
 )
 
-// 健康检查（体检 M1）：
+// 健康检查：
 //   - 每次 Ready 在 BOT监控室 发一条带版本号的上线消息（只发配了 bot_monitor 的服务器；处罚留痕区只放处罚，不退回 log）；
 //   - 配了环境变量 HEARTBEAT_URL（healthchecks.io 风格）就每 5 分钟 GET 一次，只有网关连着才打，外部监控超时没收到就告警；
 //   - 网关连续断开超过 GatewayDownExit 就让 Run 返回错误、进程退出，由 systemd 重新拉起。
@@ -139,13 +141,13 @@ func (b *Bot) onlineNotice(first bool) {
 }
 
 // heartbeatLoop 网关连着时每 5 分钟 GET 一次 HEARTBEAT_URL。没配就什么都不做。
-func (b *Bot) heartbeatLoop(ctx context.Context, url string) {
-	url = strings.TrimSpace(url)
-	if url == "" {
+func (b *Bot) heartbeatLoop(ctx context.Context, target string) {
+	target = strings.TrimSpace(target)
+	if target == "" {
 		b.rt.Log.Info("没有设置 HEARTBEAT_URL，不发外部心跳")
 		return
 	}
-	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
+	if !strings.HasPrefix(target, "https://") && !strings.HasPrefix(target, "http://") {
 		b.rt.Log.Warn("HEARTBEAT_URL 不是 http(s) 网址，不发外部心跳")
 		return
 	}
@@ -154,14 +156,19 @@ func (b *Bot) heartbeatLoop(ctx context.Context, url string) {
 		if !b.rt.S.DataReady {
 			return // 网关断着就不报平安，让外部监控超时告警
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
 			return
 		}
 		resp, err := client.Do(req)
 		if err != nil {
 			if ctx.Err() == nil {
-				b.rt.Log.Warn("心跳发送失败", "err", err) // 不打印网址：里面带检查的 ID
+				// 不打印网址：里面带检查的 ID。client.Do 的错误是 *url.Error，原样打会带上完整网址。
+				var ue *url.Error
+				if errors.As(err, &ue) {
+					err = fmt.Errorf("%s: %w", ue.Op, ue.Err)
+				}
+				b.rt.Log.Warn("心跳发送失败", "err", err)
 			}
 			return
 		}

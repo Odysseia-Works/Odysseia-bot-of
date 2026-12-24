@@ -176,3 +176,24 @@ func TestSumTargetsRecent(t *testing.T) {
 		t.Fatalf("时间窗外 n=%d", n)
 	}
 }
+
+// 长禁言（超过 28 天）：只找还有效、时长超过 minSpan 的禁言，不算撤销、解除、到期、导入的。
+func TestLongTimeouts(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	now := time.Now()
+	day := 24 * time.Hour
+	long, _ := s.InsertPunishment(ctx, Punishment{GuildID: "g", UserID: "u", Kind: "timeout", ActorID: "m", ExpiresAt: now.Add(90 * day)})
+	_, _ = s.InsertPunishment(ctx, Punishment{GuildID: "g", UserID: "u", Kind: "timeout", ActorID: "m", ExpiresAt: now.Add(28 * day)})
+	_, _ = s.InsertPunishment(ctx, Punishment{GuildID: "g", UserID: "u", Kind: "warn", ActorID: "m", ExpiresAt: now.Add(90 * day)})
+	revoked, _ := s.InsertPunishment(ctx, Punishment{GuildID: "g", UserID: "v", Kind: "timeout", ActorID: "m", ExpiresAt: now.Add(60 * day)})
+	lifted, _ := s.InsertPunishment(ctx, Punishment{GuildID: "g", UserID: "w", Kind: "timeout", ActorID: "m", ExpiresAt: now.Add(60 * day)})
+	_, _ = s.InsertPunishment(ctx, Punishment{GuildID: "g", UserID: "x", Kind: "timeout", ActorID: "m", Source: HistorySourcePrefix + "TPB", ExpiresAt: now.Add(60 * day)})
+	_, _ = s.InsertPunishment(ctx, Punishment{GuildID: "g", UserID: "y", Kind: "timeout", ActorID: "m", CreatedAt: now.Add(-60 * day), ExpiresAt: now.Add(-day)})
+	_ = s.RevokePunishment(ctx, revoked, "m", "误判")
+	_ = s.MarkLifted(ctx, lifted)
+	got, err := s.LongTimeouts(ctx, now, 28*day)
+	if err != nil || len(got) != 1 || got[0].ID != long {
+		t.Fatalf("got=%v err=%v", got, err)
+	}
+}

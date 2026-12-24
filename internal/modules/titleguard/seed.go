@@ -12,8 +12,8 @@ import (
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/titleguard/engine"
 )
 
-// 词表的导入导出格式，和内置默认词表（seed-dict.json，取自旧 bot 的 tools/seed-dict.json）同一个格式。
-// 旧 bot 导出 Excel；这里用 JSON（词条、互斥关系、交叉互斥、优先级、分词词库一起走）。
+// 词表的导入导出格式，和内置默认词表（seed-dict.json，取自 title-guard 的 tools/seed-dict.json）同一个格式。
+// 用 JSON（词条、互斥关系、交叉互斥、优先级、分词词库一起走）。
 
 //go:embed seed-dict.json
 var seedDict []byte

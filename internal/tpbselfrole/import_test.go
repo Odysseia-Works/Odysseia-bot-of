@@ -12,7 +12,7 @@ import (
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/store"
 )
 
-// 照 TPB 线上的表结构造一份很小的假数据（只有导入会读的列）。
+// 按 TPB 的表结构造一份很小的假数据（只有导入会读的列）。
 const tpbSelfRoleSchema = `
 CREATE TABLE sr_panels (panel_id TEXT PRIMARY KEY, guild_id TEXT, channel_id TEXT, message_id TEXT, panel_type TEXT, is_active INTEGER, created_at INTEGER, last_rendered_at INTEGER, role_ids TEXT);
 CREATE TABLE sr_grants (grant_id TEXT PRIMARY KEY, guild_id TEXT, user_id TEXT, primary_role_id TEXT, application_id TEXT, granted_at INTEGER, status TEXT);

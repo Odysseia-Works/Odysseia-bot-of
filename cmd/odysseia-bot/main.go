@@ -16,7 +16,7 @@
 //	odysseia-bot -auth-url            打印授权链接
 //	odysseia-bot -auth-code '网址'     把授权后浏览器地址栏的网址交给 bot
 //
-// 从旧 bot（TPB）迁移数据（离线，先停 bot 或在 bot 没启动时做；可以重复执行）：
+// 从 TPB 导入数据（离线，先停 bot 或在 bot 没启动时做；可以重复执行）：
 //
 //	odysseia-bot -import-tpb-punish <TPB 的 data/punishment.sqlite> [-dry-run]
 //	（同时导入中层配置：punishment_settings 的 discipline_allowed_roles、discipline_limits，/中层配置 改过的不覆盖）
@@ -43,6 +43,7 @@ import (
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/config"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/core"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules"
+	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/punish"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/store"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/tpbimport"
 )
@@ -71,8 +72,9 @@ func main() {
 	version := flag.Bool("version", false, "打印编译时的 git 提交和 Go 版本")
 	authURL := flag.Bool("auth-url", false, "打印指令可见范围的授权链接")
 	authCode := flag.String("auth-code", "", "授权后浏览器地址栏里的整个网址（或其中的 code）；写 - 表示从标准输入读，不留在命令行里")
-	importPunish := flag.String("import-tpb-punish", "", "把旧 bot（TPB）的 punishment.sqlite 里的处罚记录导进本库（离线，不连 Discord，可重复执行）")
+	importPunish := flag.String("import-tpb-punish", "", "把 TPB 的 punishment.sqlite 里的处罚记录导进本库（离线，不连 Discord，可重复执行）")
 	dryRun := flag.Bool("dry-run", false, "配合 -import-tpb-punish：只统计，不写数据库")
+	resyncReason := flag.Int64("resync-reason", 0, "把这条处罚（连同同一次操作、理由相同的几条）记下的公示和留痕消息换成记录里现在的理由，不改记录（补记旧消息后用）")
 	flag.Parse()
 	if *version {
 		fmt.Println(bot.Version())
@@ -100,6 +102,10 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
+	}
+	// 能力表给了会删消息的动作，却没写要几位别的管理同意：多半是漏写，提醒但不拦启动
+	for _, w := range cfg.EscalateGaps() {
+		log.Warn("⚠️ 配置提醒：" + w)
 	}
 	if *check {
 		fmt.Println("配置文件没有问题。")
@@ -163,6 +169,23 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("授权成功。重启 bot（sudo systemctl restart odysseia-bot）后会自动设置指令的可见范围。")
+		return
+	}
+
+	if *resyncReason > 0 {
+		s, err := discordgo.New("Bot " + token)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		res, err := punish.ResyncReason(ctx, core.NewRuntime(s, cfg, st, log), *resyncReason)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(res)
 		return
 	}
 

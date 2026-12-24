@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// 这个文件是照 TPB 自助身份组申请（selfRole）补的数据：
+// 自助身份组申请的数据（与 TPB 的 selfRole 兼容）：
 //
-//	role_grants     经申请流程发出去的身份组（名额只按这里的现任人数算，和 TPB 一样）
+//	role_grants     经申请流程发出去的身份组（名额只按这里的现任人数算）
 //	role_cooldowns  投票被拒后的冷却期
 //	activity_total  某人在某频道的累计发言数、被提及数、主动提及数
 //	activity_daily  同上，按 UTC 日分开（算「活跃天数」用）
@@ -117,8 +117,18 @@ type RoleGrant struct {
 	GrantedAt time.Time
 	// Source 这条记录从哪来：bot 本 bot 发的，tpb 从 TPB 导入的，appoint /职务 加 任命的。
 	Source string
-	// LastAskAt 上一次私信问留任的时间（任期轮换用），没问过是零值。
+	// LastAskAt 上一次私信问留任的时间（任期问询用），没问过是零值。
 	LastAskAt time.Time
+	// RenewedAt 本人上一次点「留任」的时间，没点过是零值。
+	RenewedAt time.Time
+}
+
+// TermStart 任期从哪一刻算：点过留任的从点击时算，没点过的从发放时算。
+func (g RoleGrant) TermStart() time.Time {
+	if g.RenewedAt.After(g.GrantedAt) {
+		return g.RenewedAt
+	}
+	return g.GrantedAt
 }
 
 // AddGrant 记下一次发放。同一人同一组已有现任记录时不重复记。

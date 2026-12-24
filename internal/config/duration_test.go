@@ -42,3 +42,15 @@ grants:
 		t.Fatal("应该报错")
 	}
 }
+
+func TestParsePunishDuration(t *testing.T) {
+	cases := map[string]time.Duration{"1": 24 * time.Hour, " 14 ": 14 * 24 * time.Hour, "1.5": 36 * time.Hour, "30m": 30 * time.Minute, "2h": 2 * time.Hour, "7天": 7 * 24 * time.Hour}
+	for in, want := range cases {
+		if got, err := ParsePunishDuration(in); err != nil || got != want {
+			t.Fatalf("%q → %v %v，要 %v", in, got, err, want)
+		}
+	}
+	if _, err := ParsePunishDuration(""); err == nil {
+		t.Fatal("空的要报错")
+	}
+}

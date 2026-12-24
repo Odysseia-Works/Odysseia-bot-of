@@ -26,6 +26,8 @@ type Runtime struct {
 	members map[string]memberCacheEntry
 
 	deferred sync.Map // 已经回过「处理中」的交互 ID
+
+	denied *deniedGate // 拒绝日志合并（同一人同一种操作 5 分钟一条）
 }
 
 type memberCacheEntry struct {
@@ -34,7 +36,7 @@ type memberCacheEntry struct {
 }
 
 func NewRuntime(s *discordgo.Session, cfg *config.Config, st *store.Store, log *slog.Logger) *Runtime {
-	return &Runtime{S: s, Cfg: cfg, Store: st, Policy: policy.New(cfg), Log: log, members: map[string]memberCacheEntry{}}
+	return &Runtime{S: s, Cfg: cfg, Store: st, Policy: policy.New(cfg), Log: log, members: map[string]memberCacheEntry{}, denied: newDeniedGate(5 * time.Minute)}
 }
 
 // Member 实时查一个成员（权限判断用，不走缓存）。不在服务器里返回 nil, nil。

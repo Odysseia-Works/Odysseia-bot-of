@@ -6,3 +6,4 @@ config/config.yaml
 /odysseia-bot
 dist/
 .claude/
+dump.rdb

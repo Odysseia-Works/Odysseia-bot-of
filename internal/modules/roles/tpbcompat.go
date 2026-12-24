@@ -1,6 +1,6 @@
 package roles
 
-// 和 TPB（旧 bot）留在频道里的消息兼容：新 bot 沿用 TPB 的账号，所以旧消息上的按钮点了会发到这里。
+// 和 TPB 留在频道里的消息兼容：本 bot 用同一个 Discord 应用账号时，TPB 发过的消息上的按钮点了会发到这里。
 //
 //	sr2_apply_button / self_role_apply_button        旧申请面板的按钮 → 打开申请下拉
 //	self_role_approve_<身份组>_<申请人>               旧投票面板「✅ 支持」

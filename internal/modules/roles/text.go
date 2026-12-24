@@ -24,7 +24,6 @@ const (
 	noticeUnclaim                   // 自助退出（领取面板）
 	noticeApplied                   // 申请通过社区审核
 	noticeExpire                    // 有效期到了，自动收回
-	noticeTermEnd                   // 任期满了，自动卸任
 	noticeResign                    // 任期中本人点了「卸任」
 )
 
@@ -91,16 +90,12 @@ func (n notice) rawEmbed() *discordgo.MessageEmbed {
 		e.Title = "到期收回"
 		e.Description = fmt.Sprintf("<@%s> 的 <@&%s> 已到期，自动收回", n.UserID, n.RoleID)
 		e.Color = colorDismiss
-	case noticeTermEnd:
-		e.Title = "卸任公示"
-		e.Description = fmt.Sprintf("<@%s> 任期已满，卸任 <@&%s>（可以重新申请）", n.UserID, n.RoleID)
-		e.Color = colorDismiss
 	case noticeResign:
 		e.Title = "卸任公示"
 		e.Description = fmt.Sprintf("<@%s> 主动卸任 <@&%s>", n.UserID, n.RoleID)
 		e.Color = colorDismiss
 	}
-	if n.Kind == noticeExpire || n.Kind == noticeTermEnd || n.Kind == noticeResign {
+	if n.Kind == noticeExpire || n.Kind == noticeResign {
 		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "操作人", Value: "系统自动", Inline: true})
 		if n.Reason != "" {
 			e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "说明", Value: truncate(n.Reason, 1000)})
@@ -157,12 +152,10 @@ func (n notice) dm() string {
 		s = fmt.Sprintf("你%s的「%s」已被收回：%s。", where, role, autoRevokeNote)
 	case noticeExpire:
 		s = fmt.Sprintf("你%s的「%s」已到期，自动收回了。需要的话可以重新申请。", where, role)
-	case noticeTermEnd:
-		s = fmt.Sprintf("你%s担任「%s」的任期已满，已自动卸任。感谢你的付出！想继续的话可以重新申请。", where, role)
 	case noticeResign:
 		s = fmt.Sprintf("你%s已卸任「%s」。感谢你的付出！以后想回来可以重新申请。", where, role)
 	}
-	if n.Reason != "" && n.Kind != noticeAuto && n.Kind != noticeExpire && n.Kind != noticeTermEnd && n.Kind != noticeResign {
+	if n.Reason != "" && n.Kind != noticeAuto && n.Kind != noticeExpire && n.Kind != noticeResign {
 		s += "理由：" + truncate(n.Reason, 500) + "。"
 	}
 	return s + "操作编号 " + n.ActionID + "。"

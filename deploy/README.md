@@ -144,6 +144,6 @@ sqlite3 restore/bot.db 'PRAGMA integrity_check; SELECT count(*) FROM oplog; SELE
 
 ## 五、其他脚本
 
-`set-token.sh`、`set-secret.sh`、`auth.sh`、`botctl.sh` 仍按各自开头的说明用。它们也是 root 运行的，
+`set-token.sh`、`set-secret.sh`、`set-summary-secret.sh`（频道总结的加密钥匙，跑一次即可）、`set-summary-key.sh`、`auth.sh`、`botctl.sh` 仍按各自开头的说明用。它们也是 root 运行的，
 用之前确认 src 里的这几个文件没有被改过（`sudo -u odysseia-build git -C /opt/odysseia-bot/src log -3 -- deploy/`），
 或者像上面一样先 install 到 `/usr/local/sbin/` 再用。

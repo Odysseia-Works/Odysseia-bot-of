@@ -171,9 +171,9 @@ func TestExampleConfigSelfRole(t *testing.T) {
 	if sw := c.Offices.PrerequisiteSweep; !sw.Enabled() || !sw.DryRunOn() || !sw.QuietOn() || len(c.Offices.SweepRoles()) != 1 {
 		t.Errorf("示例配置的补扫应是演练 + 安静、只扫进阶区通行组：%+v", sw)
 	}
-	// 中层：3 支持 / 3 反对，30 天问留任、60 天轮换
+	// 中层：3 支持 / 3 反对，30 天问留任
 	if r := c.ApplyRule("200000000000000026"); r == nil || r.MaxMembers != 0 || r.ApproveVotes != 3 || r.RejectVotes != 3 ||
-		r.CategoryOf() != "中层" || r.Term == nil || r.Term.AskEvery.D() != 30*24*time.Hour || r.Term.Max.D() != 60*24*time.Hour ||
+		r.CategoryOf() != "中层" || r.Term == nil || r.Term.AskEvery.D() != 30*24*time.Hour ||
 		len(r.Bundle) != 1 || r.Bundle[0] != "200000000000000067" || r.Prerequisite[0] != "200000000000000056" {
 		t.Errorf("记者：%+v", r)
 	}
@@ -238,7 +238,7 @@ role_apply:
     expire_after: 7d
     activity: {channel: 闲聊, channels: [审核频道, 闲聊], messages: 10}
   管理组:
-    term: {ask_every: 30d, max: 60d}
+    term: {ask_every: 30d}
     activity: {channels: [闲聊]}
   创作者:
     creator: {reactions: 3}
@@ -256,7 +256,7 @@ role_apply:
 		t.Fatalf("活跃度频道：%+v", a)
 	}
 	m := c.ApplyRule("100000000000000004")
-	if m.Term == nil || m.Term.AskEvery.D() != 30*24*time.Hour || m.Term.Max.D() != 60*24*time.Hour || m.CategoryOf() != "其他" {
+	if m.Term == nil || m.Term.AskEvery.D() != 30*24*time.Hour || m.CategoryOf() != "其他" {
 		t.Fatalf("任期：%+v", m)
 	}
 	if m.Activity.Channel != "100000000000000005" {
@@ -276,14 +276,13 @@ role_apply:
 
 func TestRoleApplyUnifiedErrors(t *testing.T) {
 	cases := map[string]string{
-		"term: {ask_every: 60d, max: 30d}":       "ask_every 要比 max 短",
-		"term: {}":                               "ask_every、max 至少写一个",
-		"expire_after: 7d\n    term: {max: 30d}": "只能写一个",
-		"forbid: [答疑协管]":                         "不能写它自己",
-		"forbid: [秘书组]\n    prerequisite: [秘书组]": "既是前置组又是排斥组",
-		"join_days: -1":                          "不能是负数",
-		"creator: {reactions: 0}":                "reactions 至少是 1",
-		"creator: {reactions: 2}":                "要写 sources",
+		"term: {}": "要大于 0",
+		"expire_after: 7d\n    term: {ask_every: 30d}": "只能写一个",
+		"forbid: [答疑协管]":                               "不能写它自己",
+		"forbid: [秘书组]\n    prerequisite: [秘书组]":       "既是前置组又是排斥组",
+		"join_days: -1":           "不能是负数",
+		"creator: {reactions: 0}": "reactions 至少是 1",
+		"creator: {reactions: 2}": "要写 sources",
 		"creator: {reactions: 2, source: web, sources: [{guild: 卡区, forums: [论坛A]}]}": "只能是 discord_forum",
 		"activity: {messages: 3}": "要填 channels",
 		"category: 一二三四五六七八九十一二三四五六七八九十一": "最多 20 个字",

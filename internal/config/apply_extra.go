@@ -118,10 +118,9 @@ func (c *Config) resolveApplyExtra(r *RoleApply, errs *[]string, where string) {
 	}
 }
 
-// ApplyTerm 是任期轮换：每 AskEvery 私信本人「留任 / 卸任」，不回复照旧留任；到 Max 自动卸任。
+// ApplyTerm 是任期：每 AskEvery 私信本人「留任 / 卸任」。点留任从点击时重新计期，不回复照旧留任，不会自动卸任。
 type ApplyTerm struct {
 	AskEvery Duration `yaml:"ask_every"`
-	Max      Duration `yaml:"max"`
 }
 
 // ApplyCreator 是作品条件（原 creator_review）：申请时填作品链接，来源要在白名单里、
@@ -201,11 +200,8 @@ func NormalizeRule(roleID string, r *RoleApply, where string) []string {
 		errs = append(errs, where+".expire_after 不能是负数")
 	}
 	if t := r.Term; t != nil {
-		if t.AskEvery < 0 || t.Max < 0 || (t.AskEvery == 0 && t.Max == 0) {
-			errs = append(errs, where+".term：ask_every、max 至少写一个，不能是负数")
-		}
-		if t.AskEvery > 0 && t.Max > 0 && t.AskEvery >= t.Max {
-			errs = append(errs, where+".term：ask_every 要比 max 短")
+		if t.AskEvery <= 0 {
+			errs = append(errs, where+".term：要写 ask_every，而且要大于 0")
 		}
 	}
 	if r.ExpireAfter > 0 && r.Term != nil {

@@ -124,7 +124,11 @@ func (h affAction) prior(a *core.Action) int {
 
 func (h affAction) Describe(rt *core.Runtime, a *core.Action) []string {
 	n := h.prior(a)
-	lines := []string{"对象：" + mentions(a.Targets), fmt.Sprintf("以前的有效 aff 记录：%d 次（所有服务器合计，撤销的不算）", n)}
+	lines := []string{"对象：" + mentions(a.Targets)}
+	if p := a.Extra[extraPreset]; p != "" {
+		lines = append(lines, "违规类型："+p)
+	}
+	lines = append(lines, fmt.Sprintf("以前的有效 aff 记录：%d 次（所有服务器合计，撤销的不算）", n))
 	if h.backfill {
 		lines = append(lines, fmt.Sprintf("操作：aff 补录，只记 1 次（补录后 %d 次），不禁言、不警告、不公示", n+1))
 	} else {

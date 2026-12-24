@@ -169,7 +169,7 @@ func evaluate(roleID string, rule *config.RoleApply, f facts, name func(string) 
 			Detail: fmt.Sprintf("现任 %d，待审核 %d，空缺 %d", f.Holders, f.Pending, v)})
 	}
 	if !f.CooldownUntil.IsZero() && f.CooldownUntil.After(f.Now) {
-		add(cond{Key: "cooldown", Label: "不在被拒后的冷却期", Detail: "还有 " + remainText(f.CooldownUntil.Sub(f.Now)) + " 结束"})
+		add(cond{Key: "cooldown", Label: "不在被拒或撤回后的冷却期", Detail: "还有 " + remainText(f.CooldownUntil.Sub(f.Now)) + " 结束"})
 	}
 	if c := rule.Creator; c != nil {
 		x := cond{Key: "creator", Label: fmt.Sprintf("提交一个自己发布满 %s、首楼有 **%d** 个不重复反应的作品", config.HumanDuration(c.MinPostAge.D()), c.Reactions)}
@@ -339,9 +339,6 @@ func ruleSummary(rule *config.RoleApply, name func(string) string) string {
 		s := "任期"
 		if t.AskEvery > 0 {
 			s += "每 " + config.HumanDuration(t.AskEvery.D()) + " 问留任"
-		}
-		if t.Max > 0 {
-			s += "，最长 " + config.HumanDuration(t.Max.D())
 		}
 		parts = append(parts, s)
 	}

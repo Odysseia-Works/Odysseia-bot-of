@@ -1,9 +1,15 @@
 package punish
 
-// 处罚表单：右键「处罚」、/管理 处罚、/中层 处罚 点完直接弹表单，
-// 表单正好 5 项：种类（下拉）、时长（手填）、同时警告 / 删几天消息（手填）、常用理由（下拉，默认不选）、理由补充。
-// 交了表单出确认卡（确认 / 改 / 取消），「改」带着原内容重新弹表单。依据和经过不再填：
-// 从消息右键打开时，那条消息的链接自动记成依据。
+// 处罚表单：右键「处罚」、/管理 处罚、/中层 处罚 点完直接弹表单（一步，没有先选违规类型的小面板）。
+// 表单最多 5 项（Discord 上限），看发起人能做什么出现：
+//   违规类型（下拉，默认空白，配置 punish.presets 里有能用的才出现）、处罚种类（下拉：禁言 + 警告期 /
+//   单纯警告期 / 封禁 / 封禁（不公示）/ 封禁并删 1 天、7 天消息；中层只有前两种）、禁言时长、警告期、理由（手填，必填）。
+// 违规类型空白＝全部手填。选了违规类型：留空的处罚种类、禁言时长、警告期、理由提交时按违规类型补上，
+// 填了的以填的为准（Discord 弹窗里选了下拉不能当场改别的格子，所以在提交时补）。aff、四字是特殊的违规类型：
+// 处罚由 bot 自动定，处罚种类、时长两格不看。
+// 公示、私信、处罚记录里写的就是这里的理由（没有常用理由下拉了）。
+// 交了表单出确认卡（确认 / 改 / 取消），「改」带着补好的内容重新弹表单，可以再手动改。
+// 依据不用填：从消息右键打开时，那条消息的链接自动记成依据。
 //
 // 没有预先选人（/管理 处罚 不带用户）时先出一个只有自己看得到的选人小面板，选好人再弹表单。
 //
@@ -11,14 +17,16 @@ package punish
 //   <前缀>F:<对象>:<消息或->:<旧操作或->   表单
 //   <前缀>E:<操作编号>                      确认卡上的「改」（core 加在确认卡上）
 //   <前缀>R:<对象>:<消息或->               表单填错后的「重新填写」（带着刚才填的）
-// 前缀是 pn:（/处罚）或 mp:（/中层）。
+// 前缀是 pn:；以前 /中层 面板用 mp:，现在换成 pn: 处理（见 mid.go HandleMidComponent）。
+//
+// 表单里的格子 custom_id 沿用以前的：duration＝禁言时长，warn＝警告期，preset＝违规类型（以前是常用理由），
+// 以前开着没交的旧表单交上来也能读（单纯警告期只填了 duration 也认）。
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +36,6 @@ import (
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/config"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/core"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/fourword"
-	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/threads"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/policy"
 )
 
@@ -44,7 +51,7 @@ type formDraft struct {
 	Kind   string `json:"k,omitempty"`
 	Dur    string `json:"d,omitempty"`
 	Warn   string `json:"w,omitempty"`
-	Preset string `json:"p,omitempty"`
+	Preset string `json:"p,omitempty"` // 违规类型名称（以前是常用理由，旧卡上的值对不上任何违规类型时会提示重选）
 	Reason string `json:"r,omitempty"`
 }
 
@@ -103,88 +110,176 @@ func parseFormID(prefix, id string) (op, target, msg, old string, ok bool) {
 	return "", "", "", "", false
 }
 
-// formKinds 表单「种类」下拉里列哪些：能做的处罚，加上查记录。
+// formKinds 表单「处罚种类」下拉里列哪些：禁言 + 警告期、单纯警告期；能踢出的再加踢出并删消息的两种，能封禁的再加封禁的四种。
 func formKinds(v panelView) []string {
-	out := slices.Clone(v.kinds)
-	if i := slices.Index(out, "ban"); i >= 0 && !slices.Contains(out, kindBanQuiet) {
-		out = slices.Insert(out, i+1, kindBanQuiet)
-	}
-	if v.canPeek && !slices.Contains(out, kindHistory) {
-		out = append(out, kindHistory)
+	var out []string
+	for _, k := range v.kinds {
+		out = append(out, k)
+		switch k {
+		case "kick":
+			out = append(out, kindKickDel1, kindKickDel7)
+		case "ban":
+			out = append(out, kindBanQuiet, kindBanDel1, kindBanDel7)
+		}
 	}
 	return out
 }
 
-// formPresets 常用理由下拉：表单弹出时还不知道选哪个种类，列出所有能选种类的常用理由（去重，最多 25 条）。
-func formPresets(rt *core.Runtime, sp *panelSpec, actor policy.Subject, kinds []string) []string {
-	var out []string
-	for _, k := range kinds {
-		if !punishKinds[k] {
+// visiblePresets 发起人在面板里看得到的违规类型：配置里的 roles 过滤；aff、四字还要有对应能力（can），
+// 四字还要配置了 four_word（fourWordOn）。
+func visiblePresets(cfg *config.Config, actor policy.Subject, can func(action string) bool, fourWordOn bool) []config.PunishPreset {
+	var out []config.PunishPreset
+	for _, p := range cfg.Punish.Presets {
+		if !p.VisibleTo(actor.RoleIDs) {
 			continue
 		}
-		list, _ := sp.reasons(rt, actor, k)
-		for _, r := range list {
-			if r != "其他" && r != "" && !slices.Contains(out, r) && len(out) < 25 {
-				out = append(out, r)
+		switch p.Kind() {
+		case config.PresetAff:
+			if !can(KindAffPunish) {
+				continue
+			}
+		case config.PresetFourWord:
+			if !fourWordOn || !can(fourword.KindPunish) {
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func findPreset(list []config.PunishPreset, name string) (config.PunishPreset, bool) {
+	name = strings.TrimSpace(name)
+	for _, p := range list {
+		if strings.TrimSpace(p.Name) == name {
+			return p, true
+		}
+	}
+	return config.PunishPreset{}, false
+}
+
+// shortDur 把时长写成表单能读回来的样子，如 2d、1d12h、30m。
+func shortDur(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	if n := d / (24 * time.Hour); n > 0 {
+		fmt.Fprintf(&b, "%dd", n)
+		d -= n * 24 * time.Hour
+	}
+	if n := d / time.Hour; n > 0 {
+		fmt.Fprintf(&b, "%dh", n)
+		d -= n * time.Hour
+	}
+	if n := d / time.Minute; n > 0 {
+		fmt.Fprintf(&b, "%dm", n)
+	}
+	return b.String()
+}
+
+// applyPreset 选了违规类型：把表单里留空的处罚种类、禁言时长、警告期、理由按违规类型补上（填了的以填的为准）。
+// 返回补好的表单和违规类型；违规类型不存在（或看不到）时返回原因。
+// aff、四字的处罚由 bot 自动定，只补理由（aff 的理由留空，执行时用 aff 配置里的默认理由）。
+func applyPreset(d formDraft, presets []config.PunishPreset) (formDraft, config.PunishPreset, string) {
+	if strings.TrimSpace(d.Preset) == "" {
+		d.Preset = ""
+		return d, config.PunishPreset{}, ""
+	}
+	p, ok := findPreset(presets, d.Preset)
+	if !ok {
+		return d, p, "没有「" + d.Preset + "」这个违规类型（或你不能用），请重新选。"
+	}
+	d.Preset = strings.TrimSpace(p.Name)
+	switch p.Kind() {
+	case config.PresetAff:
+		return d, p, ""
+	case config.PresetFourWord:
+	default:
+		if d.Kind == "" {
+			d.Kind = "warn"
+			if p.Mute > 0 {
+				d.Kind = "timeout"
+			}
+		}
+		switch d.Kind {
+		case "timeout":
+			if d.Dur == "" {
+				d.Dur = shortDur(p.Mute.D())
+			}
+			if d.Warn == "" {
+				d.Warn = shortDur(p.Warn.D())
+			}
+		case "warn":
+			if d.Warn == "" {
+				d.Warn = shortDur(p.Warn.D())
 			}
 		}
 	}
-	return out
+	if strings.TrimSpace(d.Reason) == "" {
+		d.Reason = d.Preset
+	}
+	return d, p, ""
 }
 
-// formModal 组表单。
-func formModal(rt *core.Runtime, sp *panelSpec, actor policy.Subject, v panelView, customID, title string, d formDraft) *discordgo.InteractionResponseData {
+// formModal 组表单。最多 5 项（Discord 上限）：
+// 违规类型（有能用的才出现）、处罚种类、禁言时长（能禁言才出现）、警告期（能警告才出现）、理由。
+func formModal(v panelView, customID, title string, d formDraft) *discordgo.InteractionResponseData {
 	kinds := formKinds(v)
-	var kindOpts []discordgo.SelectMenuOption
-	for _, k := range kinds {
-		hint := panelKindHint[k]
-		if h, ok := v.hint[k]; ok {
-			hint = h
-		}
-		kindOpts = append(kindOpts, discordgo.SelectMenuOption{Label: kindLabel(k), Value: k, Description: truncate(hint, 100), Default: k == d.Kind})
-	}
-	comps := []discordgo.MessageComponent{
-		core.ModalLabel{Label: "种类", Component: core.ModalSelect{CustomID: fKind, Placeholder: "选择处罚种类", Options: kindOpts, Required: true}},
-	}
-
-	durDesc := "禁言、警告、帖内禁言要填，如 30m、1h、1d、7天"
-	var caps []string
-	if lim := v.maxDur["timeout"]; lim > 0 && slices.Contains(kinds, "timeout") {
-		caps = append(caps, "禁言最长 "+config.HumanDuration(lim))
-	}
-	if lim := v.maxDur["warn"]; lim > 0 && slices.Contains(kinds, "warn") {
-		caps = append(caps, "警告最长 "+config.HumanDuration(lim))
-	}
-	if len(caps) > 0 {
-		durDesc += "；" + strings.Join(caps, "，")
-	}
-	comps = append(comps, core.ModalLabel{Label: "时长", Description: truncate(durDesc, 100),
-		Component: core.ModalText{CustomID: fDuration, Style: discordgo.TextInputShort, Value: d.Dur, Placeholder: "如 1h", MaxLength: 20}})
-
-	canWarn := slices.Contains(kinds, "timeout") && slices.Contains(v.kinds, "warn")
-	canBan := slices.Contains(kinds, "ban") // 「封禁（不公示）」跟着封禁一起出现
-	switch {
-	case canWarn && canBan:
-		comps = append(comps, core.ModalLabel{Label: "同时警告 / 删几天消息", Description: "禁言时填警告时长，如 7d，留空不警告；封禁时填删几天的消息 0-7，留空不删",
-			Component: core.ModalText{CustomID: fWarn, Style: discordgo.TextInputShort, Value: d.Warn, Placeholder: "留空 = 不警告 / 不删", MaxLength: 20}})
-	case canWarn:
-		comps = append(comps, core.ModalLabel{Label: "同时警告", Description: "只对禁言有效，填警告时长，如 7d；留空不警告",
-			Component: core.ModalText{CustomID: fWarn, Style: discordgo.TextInputShort, Value: d.Warn, Placeholder: "留空 = 不警告", MaxLength: 20}})
-	case canBan:
-		comps = append(comps, core.ModalLabel{Label: "删几天消息", Description: "只对封禁有效，填 0-7；留空不删",
-			Component: core.ModalText{CustomID: fWarn, Style: discordgo.TextInputShort, Value: d.Warn, Placeholder: "留空 = 不删", MaxLength: 2}})
-	}
-
-	if presets := formPresets(rt, sp, actor, kinds); len(presets) > 0 {
+	hasPresets := len(v.presets) > 0
+	var comps []discordgo.MessageComponent
+	if hasPresets {
 		var opts []discordgo.SelectMenuOption
-		for _, r := range presets {
-			opts = append(opts, discordgo.SelectMenuOption{Label: truncate(r, 100), Value: truncate(r, 100), Default: r == d.Preset})
+		for _, p := range v.presets {
+			desc := p.Description
+			if desc == "" {
+				desc = p.Summary()
+			}
+			opts = append(opts, discordgo.SelectMenuOption{Label: truncate(p.Name, 100), Value: truncate(p.Name, 100),
+				Description: truncate(desc, 100), Default: strings.TrimSpace(p.Name) == d.Preset})
 		}
-		comps = append(comps, core.ModalLabel{Label: "常用理由", Description: "默认不选；不选就用下面的理由补充",
-			Component: core.ModalSelect{CustomID: fPreset, Placeholder: "无（不选就用理由补充）", Options: opts}})
+		comps = append(comps, core.ModalLabel{Label: "违规类型（可不选）", Description: "选了：下面留空的格子提交时按预设填入；填了的以填的为准",
+			Component: core.ModalSelect{CustomID: fPreset, Placeholder: "不选", Options: opts}})
 	}
-	comps = append(comps, core.ModalLabel{Label: "理由补充（公开）", Description: "没选常用理由时必填；会写进公示和私信（不公示的封禁只进留痕区和私信）",
-		Component: core.ModalText{CustomID: fReason, Style: discordgo.TextInputShort, Value: d.Reason, MaxLength: 300}})
+	if len(kinds) > 0 {
+		var kindOpts []discordgo.SelectMenuOption
+		for _, k := range kinds {
+			hint := panelKindHint[k]
+			if h, ok := v.hint[k]; ok {
+				hint = h
+			}
+			kindOpts = append(kindOpts, discordgo.SelectMenuOption{Label: formLabel(k), Value: k, Description: truncate(hint, 100), Default: k == d.Kind})
+		}
+		kindSel := core.ModalLabel{Label: "处罚种类", Component: core.ModalSelect{CustomID: fKind, Placeholder: "选择处罚种类", Options: kindOpts,
+			Required: !hasPresets && len(kinds) > 1}}
+		if hasPresets {
+			kindSel.Description = "没选违规类型时必选；aff、四字不看这一格"
+		}
+		comps = append(comps, kindSel)
+	}
+	if slices.Contains(kinds, "timeout") {
+		desc := "如 30m、1h、2d；只写数字按天算"
+		if lim := v.maxDur["timeout"]; lim > 0 {
+			desc += "；最长 " + config.HumanDuration(lim)
+		}
+		comps = append(comps, core.ModalLabel{Label: "禁言时长", Description: desc,
+			Component: core.ModalText{CustomID: fDuration, Style: discordgo.TextInputShort, Value: d.Dur, Placeholder: "如 1h", MaxLength: 20}})
+	}
+	if slices.Contains(kinds, "warn") {
+		desc := "禁言时留空＝不警告；单纯警告期必填；只写数字按天算"
+		if lim := v.maxDur["warn"]; lim > 0 {
+			desc += "；最长 " + config.HumanDuration(lim)
+		}
+		comps = append(comps, core.ModalLabel{Label: "警告期", Description: desc,
+			Component: core.ModalText{CustomID: fWarn, Style: discordgo.TextInputShort, Value: d.Warn, Placeholder: "如 7d", MaxLength: 20}})
+	}
+	reasonDesc := "必填，会写进公示、私信和处罚记录"
+	if hasPresets {
+		reasonDesc = "必填；选了违规类型、这里留空就用类型名称。会写进公示、私信和处罚记录"
+	}
+	comps = append(comps, core.ModalLabel{Label: "理由（公开）", Description: truncate(reasonDesc, 100),
+		Component: core.ModalText{CustomID: fReason, Style: discordgo.TextInputShort, Value: d.Reason, Required: !hasPresets, MaxLength: 300,
+			Placeholder: "手动填写处罚理由"}})
 	return &discordgo.InteractionResponseData{CustomID: customID, Title: truncate(title, 45), Components: comps}
 }
 
@@ -204,7 +299,7 @@ func openForm(ctx context.Context, rt *core.Runtime, sp *panelSpec, i *discordgo
 		return
 	}
 	v := sp.view(ctx, rt, i, actor)
-	if len(formKinds(v)) == 0 {
+	if len(formKinds(v)) == 0 && len(v.presets) == 0 {
 		rt.ReplyEphemeral(i, "你没有处罚的权限。")
 		return
 	}
@@ -215,7 +310,7 @@ func openForm(ctx context.Context, rt *core.Runtime, sp *panelSpec, i *discordgo
 	if name == "" {
 		name = target.ID
 	}
-	data := formModal(rt, sp, actor, v, formID(sp.prefix, target.ID, msg, old), "处罚 "+name, d)
+	data := formModal(v, formID(sp.prefix, target.ID, msg, old), "处罚 "+name, d)
 	if err := rt.S.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseModal, Data: data}); err != nil {
 		rt.Log.Warn("弹出处罚表单失败", "err", err)
 	}
@@ -266,7 +361,8 @@ func handleFormComponent(ctx context.Context, rt *core.Runtime, sp *panelSpec, i
 	return true
 }
 
-// submitForm 表单提交：检查、组装成操作，交给统一流程（出确认卡）。填错了回一句话加「重新填写」。
+// submitForm 表单提交：按违规类型补上留空的格子，检查、组装成操作，交给统一流程（出确认卡）。
+// 填错了回一句话加「重新填写」。
 func submitForm(ctx context.Context, rt *core.Runtime, sp *panelSpec, i *discordgo.InteractionCreate, target, msg, old string) {
 	f := modalValues(i.ModalSubmitData())
 	d := formDraft{Kind: f[fKind], Dur: f[fDuration], Warn: f[fWarn], Preset: f[fPreset], Reason: f[fReason]}
@@ -287,110 +383,31 @@ func submitForm(ctx context.Context, rt *core.Runtime, sp *panelSpec, i *discord
 		return
 	}
 	v := sp.view(ctx, rt, i, actor)
-	kind := d.Kind
-	switch {
-	case kind == "":
-		fail("请选处罚种类。")
-		return
-	case !slices.Contains(formKinds(v), kind):
-		fail("你不能用「" + kindLabel(kind) + "」。")
-		return
-	case kind == kindHistory:
-		showHistory(ctx, rt, sp, i, actor, target, v)
-		return
-	case threadOnlyKind(kind) && !v.inThread:
-		fail("「" + kindLabel(kind) + "」只能在帖子里用。")
-		return
-	}
-
-	quiet := false
-	if kind == kindBanQuiet {
-		kind, quiet = "ban", true
-	}
-	reason, detail, why := composeReason(rt, sp, actor, kind, d)
+	d, preset, why := applyPreset(d, v.presets)
+	saveDraft(actor.UserID, d) // 「重新填写」带着按违规类型补上的内容，方便改
 	if why != "" {
 		fail(why)
 		return
 	}
-
-	ref := ""
-	if msg != "" {
-		ref = messageLink(i.GuildID, i.ChannelID, msg)
+	a, why := buildFormAction(rt, actor, v, d, preset, target)
+	if why != "" {
+		fail(why)
+		return
 	}
-	var a *core.Action
-	switch kind {
-	case kindThreadMute, kindThreadUnmute:
-		var dur time.Duration
-		if kind == kindThreadMute {
-			var err error
-			if dur, err = parseFormDuration(d.Dur); err != nil {
-				fail(err.Error())
-				return
-			}
-			if dur < time.Minute {
-				fail("时长至少 1 分钟。")
-				return
-			}
-		}
-		// 帖子就是打开表单的频道（threads 模块会再查一次它是不是帖子）
-		a = threads.MuteAction(i.ChannelID, target, dur, reason, kind == kindThreadUnmute)
-	case fourword.KindPunish, fourword.KindRestore:
-		if !rt.Cfg.FourWord.Enabled() {
-			rt.ReplyEphemeral(i, "❌ 请先配置正常身份组和处罚身份组。（配置文件的 four_word）")
+	if a == nil {
+		return
+	}
+	if msg != "" {
+		a.Ref = messageLink(i.GuildID, i.ChannelID, msg)
+	}
+	if a.Duration > 0 || attachedWarn(a) > 0 {
+		if why := checkDuration(ctx, rt, i, v, a.Kind, a.Duration, attachedWarn(a)); why != "" {
+			fail(why)
 			return
 		}
-		a = fourword.Action(kind == fourword.KindPunish, target, reason)
-	case KindAffPunish, KindAffBackfill:
-		a = AffAction(kind == KindAffBackfill, target, reason, ref, detail)
-	default:
-		a = &core.Action{Kind: kind, Targets: []string{target}, Reason: reason, Ref: ref, Extra: map[string]string{}}
-		if detail != "" {
-			a.Extra["detail"] = detail
-		}
-		if needsDuration(kind) {
-			dur, err := parseFormDuration(d.Dur)
-			if err != nil {
-				fail(err.Error())
-				return
-			}
-			a.Duration = dur
-		}
-		var w time.Duration
-		switch kind {
-		case "timeout":
-			var err error
-			if w, err = parseWarnDuration(d.Warn); err != nil {
-				fail("同时警告的时长没看懂：" + err.Error() + "（可以写 7d、30天，留空不警告）")
-				return
-			}
-			if w > 0 && !slices.Contains(v.kinds, "warn") {
-				fail("你没有警告的权限，同时警告请留空。")
-				return
-			}
-			setAttachedWarn(a, w)
-		case "ban":
-			n := 0
-			if d.Warn != "" {
-				var err error
-				if n, err = strconv.Atoi(strings.TrimSuffix(strings.TrimSuffix(d.Warn, "天"), "d")); err != nil || n < 0 || n > 7 {
-					fail("删几天消息要填 0 到 7。")
-					return
-				}
-			}
-			a.Extra["delete_days"] = strconv.Itoa(n)
-			if quiet {
-				a.Extra[ExtraQuiet] = "1"
-			}
-		}
-		if sp.check != nil {
-			if why := sp.check(ctx, rt, i, kind, a.Duration, w); why != "" {
-				fail(strings.TrimPrefix(why, "❌ "))
-				return
-			}
-		}
 	}
-	if a.Extra == nil {
-		a.Extra = map[string]string{}
+	if v.mid[a.Kind] {
+		a.Kind = midKinds[a.Kind] // 中层：换成 mid_*，执行时再换回来（见 mid.go）
 	}
 	if b, err := json.Marshal(d); err == nil {
 		a.Extra[extraForm] = string(b)
@@ -398,51 +415,126 @@ func submitForm(ctx context.Context, rt *core.Runtime, sp *panelSpec, i *discord
 	if msg != "" {
 		a.Extra["form_msg"] = msg
 	}
+	if d.Preset != "" {
+		a.Extra[extraPreset] = d.Preset // 确认卡上写「违规类型」，日志里也留着
+	}
 	a.Extra[core.ExtraEditPrefix] = sp.prefix + "E:"
 	if old != "" {
 		rt.CancelPending(ctx, old, "发起人改了内容重新提交")
 	}
-	sp.propose(ctx, rt, i, a)
+	rt.Propose(ctx, i, a)
+}
+
+// extraPreset Action.Extra 里记违规类型名称。
+const extraPreset = "preset"
+
+// buildFormAction 按表单（已补好违规类型）组装操作，不碰 Discord。填错了返回原因。
+func buildFormAction(rt *core.Runtime, actor policy.Subject, v panelView, d formDraft, preset config.PunishPreset, target string) (*core.Action, string) {
+	switch preset.Kind() {
+	case config.PresetAff:
+		if strings.TrimSpace(d.Preset) != "" {
+			a := AffAction(false, target, d.Reason, "", "")
+			return a, ""
+		}
+	case config.PresetFourWord:
+		if strings.TrimSpace(d.Preset) != "" {
+			a := fourword.Action(true, target, strings.TrimSpace(d.Reason))
+			if a.Extra == nil {
+				a.Extra = map[string]string{}
+			}
+			return a, ""
+		}
+	}
+	kinds := formKinds(v)
+	kind := d.Kind
+	if kind == "" && len(kinds) == 1 {
+		kind = kinds[0]
+	}
+	switch {
+	case kind == "":
+		return nil, "请选处罚种类（或选一个违规类型）。"
+	case !slices.Contains(kinds, kind):
+		return nil, "你不能用「" + formLabel(kind) + "」。"
+	}
+	reason, why := composeReason(func(k string) ([]string, bool) {
+		act := kindAction(k)
+		if v.mid[act] {
+			act = midKinds[act]
+		}
+		return rt.Policy.ReasonPresets(actor, act)
+	}, kind, d)
+	if why != "" {
+		return nil, why
+	}
+	a := &core.Action{Kind: kindAction(kind), Targets: []string{target}, Reason: reason, Extra: map[string]string{}}
+	switch kind {
+	case "timeout":
+		dur, err := parseFormDuration(d.Dur)
+		if err != nil {
+			return nil, "禁言时长：" + err.Error()
+		}
+		a.Duration = dur
+		w, err := parseWarnDuration(d.Warn)
+		if err != nil {
+			return nil, "警告期没看懂：" + err.Error() + "（可以写 7d、30天，留空不警告）"
+		}
+		if w > 0 && !slices.Contains(v.kinds, "warn") {
+			return nil, "你没有警告的权限，警告期请留空。"
+		}
+		setAttachedWarn(a, w)
+	case "warn":
+		s := d.Warn
+		if s == "" {
+			s = d.Dur // 只填了上面那格（或旧版表单）也认
+		}
+		dur, err := parseFormDuration(s)
+		if err != nil {
+			return nil, "警告期：" + err.Error()
+		}
+		a.Duration = dur
+	case "kick":
+	case kindKickDel1:
+		a.Extra["delete_days"] = "1"
+	case kindKickDel7:
+		a.Extra["delete_days"] = "7"
+	default: // 封禁的几种
+		days := map[string]string{kindBanDel1: "1", kindBanDel7: "7"}[kind]
+		if days == "" {
+			days = "0"
+		}
+		a.Extra["delete_days"] = days
+		if kind == kindBanQuiet {
+			a.Extra[ExtraQuiet] = "1"
+		}
+	}
+	return a, ""
 }
 
 // parseFormDuration 必填的时长。
 func parseFormDuration(s string) (time.Duration, error) {
 	if strings.TrimSpace(s) == "" {
-		return 0, fmt.Errorf("请填时长（如 30m、1h、1d、7天）。")
+		return 0, fmt.Errorf("请填时长（如 30m、1h、1d、7天；只写数字按天算）。")
 	}
-	d, err := config.ParseDuration(s)
+	d, err := config.ParsePunishDuration(s)
 	if err != nil {
-		return 0, fmt.Errorf("时长没看懂：%s（可以写 30m、2h、1d、7天）", err)
+		return 0, fmt.Errorf("时长没看懂：%s（可以写 30m、2h、1d、7天；只写数字按天算）", err)
 	}
 	return d, nil
 }
 
-// composeReason 按「常用理由 + 理由补充」得出公开理由。返回理由、额外说明（只进日志）和填错的原因。
-//   - 选了常用理由：理由就是它；同时填了补充就接在后面（「刷屏；在作品区连发十条」）。
-//   - 没选：用理由补充。
-//   - 这个种类只能用限定理由（比如反商业化委员会申请封禁）：必须选限定的那几条，补充写进额外说明。
+// composeReason 理由就是表单里手填的（选了违规项、没填时已经换成违规项名称，见 applyPreset）。
+// 返回理由和填错的原因。
+//   - 能力表条目里限定了理由（restrict 第二个返回值为 true）：只能填限定的那几条。
 //   - 原来那七种处罚理由必填；aff 不填用默认，四字、帖内禁言可以不填。
-func composeReason(rt *core.Runtime, sp *panelSpec, actor policy.Subject, kind string, d formDraft) (reason, detail, why string) {
-	list, only := sp.reasons(rt, actor, kind)
-	preset, extra := strings.TrimSpace(d.Preset), strings.TrimSpace(d.Reason)
-	if only {
-		if preset == "" || !slices.Contains(list, preset) {
-			return "", "", fmt.Sprintf("「%s」只能选这些常用理由：%s", kindLabel(kind), strings.Join(list, "、"))
-		}
-		return preset, extra, ""
-	}
-	switch {
-	case preset != "" && extra != "":
-		reason = preset + "；" + extra
-	case preset != "":
-		reason = preset
-	default:
-		reason = extra
+func composeReason(restrict func(kind string) ([]string, bool), kind string, d formDraft) (reason, why string) {
+	reason = strings.TrimSpace(d.Reason)
+	if list, only := restrict(kind); only && !slices.Contains(list, reason) {
+		return "", fmt.Sprintf("「%s」的理由只能填：%s", kindLabel(kind), strings.Join(list, "、"))
 	}
 	if reason == "" && punishKinds[kind] {
-		return "", "", "请选一个常用理由，或者填理由补充。"
+		return "", "请填理由。"
 	}
-	return truncate(reason, 300), "", ""
+	return truncate(reason, 300), ""
 }
 
 // ---- 没预先选人：选人小面板 ----
@@ -460,6 +552,7 @@ func pickerMessage(sp *panelSpec, s panelState, chosen *discordgo.User, note str
 		btns = append([]discordgo.MessageComponent{discordgo.Button{Label: "填写处罚", Style: discordgo.DangerButton, CustomID: sp.id(s, "go")}}, btns...)
 		text = fmt.Sprintf("**%s**\n对象：<@%s>（`%s`），点「填写处罚」。", sp.title, chosen.ID, chosen.ID)
 	}
+	text += "\n**撤销、解封、提前解除不在这里**：用 `/查记录`，查到人后选那条记录处理（离开了的人点「输入用户 ID」）。"
 	if note != "" {
 		text += "\n" + note
 	}
@@ -471,21 +564,3 @@ func pickerMessage(sp *panelSpec, s panelState, chosen *discordgo.User, note str
 }
 
 // ---- 查记录 ----
-
-// showHistory 表单里选了「查记录」：回一条只有自己看得到的记录，每条带「改理由」「撤销」。
-func showHistory(ctx context.Context, rt *core.Runtime, sp *panelSpec, i *discordgo.InteractionCreate, actor policy.Subject, target string, v panelView) {
-	rt.Defer(i)
-	u := lookupUser(ctx, rt, target)
-	hv := sp.history(ctx, rt, i, actor, target)
-	embed := panelEmbed(ctx, rt, sp, i.GuildID, v, u, "", i.ChannelID, hv)
-	var comps []discordgo.MessageComponent
-	if hv.denied == "" {
-		comps = recordRows(ctx, rt, i.GuildID, actor, hv.list)
-	}
-	empty := ""
-	embeds := []*discordgo.MessageEmbed{embed}
-	if _, err := rt.S.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{Content: &empty, Embeds: &embeds, Components: &comps,
-		AllowedMentions: &discordgo.MessageAllowedMentions{}}); err != nil {
-		rt.Log.Warn("发处罚记录失败", "err", err)
-	}
-}

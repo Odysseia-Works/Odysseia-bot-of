@@ -73,7 +73,7 @@ func (m *Module) onApplyButton(ctx context.Context, rt *core.Runtime, i *discord
 	showModal(rt, i, "contest_application_"+track, "赛事申请表单", applicationInputs(FormData{})...)
 }
 
-// reviewHint 审核帖里提示怎么审核（TPB 写的是 /审核赛事申请，现在是 /赛事 审核）。
+// reviewHint 审核帖里提示怎么审核（/赛事 审核，对应 TPB 的 /审核赛事申请）。
 func reviewHint(id int64) string {
 	return fmt.Sprintf("管理员可使用 `/赛事 审核 申请id:%d` 进行审核。", id)
 }
@@ -137,6 +137,9 @@ func editButtonRow(id int64) []discordgo.MessageComponent {
 	return []discordgo.MessageComponent{row(button(fmt.Sprintf("contest_edit_%d", id), "✏️ 编辑申请", discordgo.SecondaryButton, false))}
 }
 
+// maxOpenApplications 每人同时最多几个没审完的赛事申请。
+const maxOpenApplications = 2
+
 func (m *Module) onApplySubmit(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, id string) {
 	deferEph(rt, i)
 	st, track, why := m.applyCheck(ctx, rt, i, id)
@@ -154,18 +157,27 @@ func (m *Module) onApplySubmit(ctx context.Context, rt *core.Runtime, i *discord
 		editText(rt, i, "❌ 无法访问审批论坛，请联系管理员检查设置。（"+core.ExplainError(err)+"）")
 		return
 	}
+	store := m.store(rt)
+	// 每人同时最多 maxOpenApplications 个没审完的申请（每提交一次就开一个审核帖、@ 一次审核组）
+	if n, err := store.OpenApplications(ctx, i.GuildID, userID(i)); err != nil {
+		editText(rt, i, "❌ 处理申请时出现错误："+err.Error()+"\n请稍后重试或联系管理员。")
+		return
+	} else if n >= maxOpenApplications {
+		editText(rt, i, fmt.Sprintf("❌ 你已经有 %d 个申请在等审核，等审核完再提交新的；要改内容请到原来的审核帖里点「编辑申请」。", n))
+		return
+	}
 	edit(rt, i, "⏳ 正在创建申请帖子...", nil, nil)
 	now := nowISO()
 	a := &Application{TrackID: track, ApplicantID: userID(i), GuildID: i.GuildID, Status: statusPending, FormData: formFrom(i),
 		CreatedAt: now, UpdatedAt: now}
-	store := m.store(rt)
 	if err := store.NewApplication(ctx, a); err != nil {
 		editText(rt, i, "❌ 处理申请时出现错误："+err.Error()+"\n请稍后重试或联系管理员。")
 		return
 	}
 	thread, err := rt.S.ForumThreadStartComplex(t.ReviewForumID, &discordgo.ThreadStart{Name: cut("【待审核】"+a.FormData.Title, 100),
 		AppliedTags: []string{tagMap["PENDING"]}}, &discordgo.MessageSend{Content: pendingContent(a, false), Components: editButtonRow(a.ID),
-		AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{discordgo.AllowedMentionTypeUsers}}},
+		// 只 @ 申请人本人（正文是申请人自己填的，原来 Parse users 会让表单里写的 <@id> 也 @ 到人）
+		AllowedMentions: &discordgo.MessageAllowedMentions{Users: []string{a.ApplicantID}}},
 		discordgo.WithContext(ctx))
 	if err != nil {
 		_ = store.deleteApplication(ctx, a.ID)
@@ -431,7 +443,7 @@ func (m *Module) onCancelApplication(ctx context.Context, rt *core.Runtime, i *d
 		editText(rt, i, "❌ 只有申请人可以撤销办理。")
 		return
 	}
-	// 和申请时一样过能力表和暂停开关（体检 L7）
+	// 和申请时一样过能力表和暂停开关
 	if ok, why := can(ctx, rt, i, kindApply); !ok {
 		editText(rt, i, "❌ "+why)
 		return

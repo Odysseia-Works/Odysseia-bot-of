@@ -147,3 +147,38 @@ func TestSeedRoleRules(t *testing.T) {
 		t.Fatalf("%+v", list)
 	}
 }
+
+func TestRenewGrant(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	at := time.Unix(1_700_000_000, 0)
+	for _, u := range []string{"u1", "u2"} {
+		if err := s.AddGrant(ctx, RoleGrant{GuildID: "g", UserID: u, RoleID: "r", GrantedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, _ := s.GrantsOfRoles(ctx, "g", []string{"r"})
+	a, b := list[0], list[1]
+	// 之前点过留任、只记在日志里的：再次启动时补成续期时间
+	_ = s.Log(ctx, "", a.UserID, "term_keep", map[string]any{"grant": a.ID, "role_id": "r"})
+	if err := s.migrateRoleCenter(); err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ = s.GetGrant(ctx, a.ID)
+	b, _, _ = s.GetGrant(ctx, b.ID)
+	if a.RenewedAt.IsZero() || !a.TermStart().Equal(a.RenewedAt) || !b.RenewedAt.IsZero() || !b.TermStart().Equal(at) {
+		t.Fatalf("%+v %+v", a, b)
+	}
+	when := a.RenewedAt.Add(time.Hour)
+	if ok, err := s.RenewGrant(ctx, a.ID, when); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	_ = s.migrateRoleCenter() // 再启动不能把新的续期时间改回去
+	if a, _, _ = s.GetGrant(ctx, a.ID); !a.RenewedAt.Equal(when) {
+		t.Fatalf("%+v", a)
+	}
+	_, _ = s.EndGrantByID(ctx, a.ID, "resigned", when)
+	if ok, _ := s.RenewGrant(ctx, a.ID, when); ok {
+		t.Fatal("结束了的不能续")
+	}
+}

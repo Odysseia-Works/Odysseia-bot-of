@@ -8,7 +8,7 @@ import (
 // TitleGuard 是标题规范（/标题规范）的设置。
 //
 // 判定规则（词典、互斥关系、分词词库、TAG 映射）和运行参数（总开关、宽限时长、自动整改、队列速率……）
-// 和旧 bot 一样存在数据库里，用 /标题规范 改；这里只放进程级的东西。
+// 存在数据库里，用 /标题规范 改；这里只放进程级的东西。
 // 谁能用 /标题规范 的哪一块，只看能力表（grants）里的 titleguard_* 动作。
 type TitleGuard struct {
 	// Enabled 打开本模块。不写＝不开。
@@ -21,7 +21,7 @@ type TitleGuard struct {
 	DryRun *bool `yaml:"dry_run"`
 	// ReportChannel 试运行报告发到哪个频道（ID 或 aliases 里的名字）。不写＝只记日志。
 	ReportChannel string `yaml:"report_channel"`
-	// SeedDict 词典是空的时候，启动时导入内置的默认词表（取自旧 bot 的 tools/seed-dict.json）。
+	// SeedDict 词典是空的时候，启动时导入内置的默认词表（取自 title-guard 的 tools/seed-dict.json）。
 	SeedDict bool `yaml:"seed_dict"`
 	// LLM 模型判定（标题正文的语义定性、申诉复核）。默认关。
 	LLM TitleGuardLLM `yaml:"llm"`
@@ -44,7 +44,7 @@ type TitleGuardLLM struct {
 	Stream *bool `yaml:"stream"`
 	// KeyCredential systemd 凭据名（LoadCredential=名字:文件），默认 titleguard_llm_key
 	KeyCredential string `yaml:"key_credential"`
-	// KeyEnv 环境变量名，默认 TITLEGUARD_LLM_API_KEY（和旧 bot 同名）
+	// KeyEnv 环境变量名，默认 TITLEGUARD_LLM_API_KEY
 	KeyEnv string `yaml:"key_env"`
 }
 

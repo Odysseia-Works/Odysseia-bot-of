@@ -31,10 +31,8 @@ import (
 
 const (
 	sweepFirstDelay = 5 * time.Minute
-	sweepPageSize   = 1000 // Discord 列成员接口一页最多 1000
 	sweepPagePace   = time.Second
 	sweepRevokePace = 300 * time.Millisecond
-	sweepRetries    = 3 // 列成员某一页失败时最多重试几次
 )
 
 // sweepHit 补扫找到的一个要收回的（人, 组）。
@@ -251,7 +249,7 @@ func (m *Module) listOrphans(ctx context.Context, rt *core.Runtime, guildID stri
 			tally.stop("bot 被暂停")
 			return hits
 		}
-		page, err := listPage(ctx, rt, guildID, after)
+		page, err := rt.MembersPage(ctx, guildID, after)
 		if err != nil {
 			rt.Log.Warn("前置组补扫：列成员失败", "guild", guildID, "after", after, "err", err)
 			tally.stop("列成员失败：" + core.ExplainError(err))
@@ -260,31 +258,15 @@ func (m *Module) listOrphans(ctx context.Context, rt *core.Runtime, guildID stri
 		found := collectOrphans(rt.Policy, tally.Scope, page)
 		tally.add(len(page), found)
 		hits = append(hits, found...)
-		if len(page) < sweepPageSize || page[len(page)-1].User == nil {
+		if len(page) < core.MemberPageSize || page[len(page)-1].User == nil {
 			return hits
 		}
 		after = page[len(page)-1].User.ID
-		if !sleepCtx(ctx, sweepPagePace) {
+		if !core.Sleep(ctx, sweepPagePace) {
 			tally.stop("bot 关闭")
 			return hits
 		}
 	}
-}
-
-// listPage 列一页成员，失败了退避重试几次（discordgo 自己会等 429）。
-func listPage(ctx context.Context, rt *core.Runtime, guildID, after string) ([]*discordgo.Member, error) {
-	var err error
-	for try := 0; try <= sweepRetries; try++ {
-		if try > 0 && !sleepCtx(ctx, time.Duration(try)*5*time.Second) {
-			return nil, ctx.Err()
-		}
-		var page []*discordgo.Member
-		page, err = rt.S.GuildMembers(guildID, after, sweepPageSize, discordgo.WithContext(ctx))
-		if err == nil {
-			return page, nil
-		}
-	}
-	return nil, err
 }
 
 // sweepRevoke 逐个收回，每个之间停 sweepRevokePace。和事件触发的收回共用防重复（busy）。
@@ -298,7 +280,7 @@ func (m *Module) sweepRevoke(ctx context.Context, rt *core.Runtime, guildID stri
 			tally.stop(fmt.Sprintf("bot 被暂停（收回到第 %d/%d 个）", n, len(hits)))
 			return
 		}
-		if n > 0 && !sleepCtx(ctx, sweepRevokePace) {
+		if n > 0 && !core.Sleep(ctx, sweepRevokePace) {
 			tally.stop(fmt.Sprintf("bot 关闭（收回到第 %d/%d 个）", n, len(hits)))
 			return
 		}
@@ -312,17 +294,5 @@ func (m *Module) sweepRevoke(ctx context.Context, rt *core.Runtime, guildID stri
 		cancel()
 		m.busy.done(key)
 		tally.record(h.RoleID, r)
-	}
-}
-
-// sleepCtx 等 d，ctx 取消了提前返回 false。
-func sleepCtx(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
 	}
 }

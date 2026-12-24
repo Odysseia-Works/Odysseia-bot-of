@@ -55,47 +55,81 @@ func TestMidLimitProblem(t *testing.T) {
 	}
 }
 
-// 中层面板：种类按能力表列（查记录总有），时长下拉不超过上限。
-func TestMidView(t *testing.T) {
-	m := store.MidTier{MaxTimeoutS: int64(3 * day / time.Second), MaxWarnS: int64(60 * day / time.Second)}
-	all := func(string) bool { return true }
-	v := midView(m, func(a string) bool { return a != kindRevoke })
-	if !slices.Equal(v.kinds, []string{"timeout", "warn", "untimeout", "ban_request", KindAffPunish, KindAffBackfill, fourword.KindPunish, fourword.KindRestore}) || v.canRevoke || !v.canPeek {
-		t.Fatalf("种类不对：%+v", v)
+// 统一面板：管理组照普通动作，有禁言、警告、封禁；中层（只有 mid_*、在名单里）只有禁言、警告，
+// 提交时换成 mid_*，时长按中层上限（能力表更短的取更短）；不在名单里的中层没有；解除、aff、四字都不在面板种类里。
+func TestBuildView(t *testing.T) {
+	m := store.MidTier{MaxTimeoutS: int64(28 * day / time.Second), MaxWarnS: int64(60 * day / time.Second)}
+	grants := func(rules map[string]time.Duration) func(string) (bool, time.Duration) {
+		return func(a string) (bool, time.Duration) { d, ok := rules[a]; return ok, d }
 	}
-	if !midView(m, all).canRevoke {
-		t.Error("能力表给了撤销就能撤销")
+	yes := func() bool { return true }
+	no := func() bool { return false }
+	mid := func() store.MidTier { return m }
+
+	// 管理组：普通动作，中层动作也有但不走中层
+	v := buildView(grants(map[string]time.Duration{"timeout": 28 * day, "warn": 60 * day, "untimeout": 0, "ban": 0, "unban": 0, "kick": 0,
+		KindMidTimeout: 0, KindMidWarn: 0, KindMidUntimeout: 0, KindAffPunish: 0}), yes, mid)
+	if !slices.Equal(v.kinds, []string{"timeout", "warn", "kick", "ban"}) || len(v.mid) != 0 || midNote(v) != "" {
+		t.Fatalf("管理组：%+v", v)
 	}
-	if v := midView(m, func(a string) bool { return a == KindMidUntimeout }); !slices.Equal(v.kinds, []string{"untimeout"}) {
-		t.Errorf("只有解除禁言：%v", v.kinds)
+
+	// 风纪委员、反商：只有 mid_*，在名单里
+	v = buildView(grants(map[string]time.Duration{KindMidTimeout: 0, KindMidWarn: 0, KindMidUntimeout: 0, "history": 0, KindAffPunish: 0}), yes, mid)
+	if !slices.Equal(v.kinds, []string{"timeout", "warn"}) || !v.mid["timeout"] || !v.mid["warn"] {
+		t.Fatalf("中层：%+v", v)
 	}
-	// 反商业化委员会：申请封禁、四字处罚照能力表的原动作
-	if v := midView(m, func(a string) bool { return a == "ban_request" || a == fourword.KindPunish }); !slices.Equal(v.kinds, []string{"ban_request", fourword.KindPunish}) {
-		t.Errorf("申请封禁、四字处罚：%v", v.kinds)
+	if v.maxDur["timeout"] != 28*day || v.maxDur["warn"] != 60*day || !strings.Contains(midNote(v), "警告最长 60 天") {
+		t.Fatalf("中层上限：%+v %q", v.maxDur, midNote(v))
 	}
-	if v.maxDur["timeout"] != 3*day || v.maxDur["warn"] != 60*day || !strings.Contains(v.hint["timeout"], "3 天") {
-		t.Errorf("上限不对：%+v", v)
+	// 不在中层可用名单里：没有处罚种类
+	if v = buildView(grants(map[string]time.Duration{KindMidTimeout: 0, KindAffPunish: 0}), no, mid); len(v.kinds) != 0 {
+		t.Fatalf("不在名单：%v", v.kinds)
+	}
+	// 答疑协管：能力表 mid_timeout 最长 1 天，没有 mid_warn
+	v = buildView(grants(map[string]time.Duration{KindMidTimeout: day, KindMidUntimeout: 0}), yes, mid)
+	if !slices.Equal(v.kinds, []string{"timeout"}) || v.maxDur["timeout"] != day || !strings.Contains(v.hint["timeout"], "1 天") {
+		t.Fatalf("答疑协管：%+v", v)
 	}
 }
 
-// 中层面板的 custom_id 用 mp: 前缀，能解析回来，和 /处罚 的互不认。
-func TestMidPanelState(t *testing.T) {
-	s := panelState{Target: "14392718041988506845", Msg: "", Kind: "untimeout", Dur: 99, Reason: 99}
-	for _, op := range []string{"k", "d", "r", "go", "x", "m", "im", "u", "id"} {
-		id := midSpec.id(s, op)
-		if len(id) > 100 || !strings.HasPrefix(id, mpPrefix) {
-			t.Fatalf("custom_id 不对：%s", id)
-		}
-		gotOp, got, ok := parseStateWith(mpPrefix, id)
-		if !ok || gotOp != op || got != s {
-			t.Fatalf("解析不回来：%s", id)
-		}
-		if _, _, ok := parseState(id); ok {
-			t.Fatalf("/处罚 不该认中层面板的 %s", id)
-		}
+// 违规类型：按 roles 过滤；aff、四字还要有能力，四字还要配置了 four_word。
+func TestVisiblePresets(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Punish.Presets = []config.PunishPreset{
+		{Name: "寻求付费服务", Mute: config.Duration(2 * day), Warn: config.Duration(14 * day), Roles: []string{"反商", "管理"}},
+		{Name: "aff", Type: config.PresetAff},
+		{Name: "四字", Type: config.PresetFourWord},
+		{Name: "大家都有", Warn: config.Duration(day)},
 	}
-	if punishSpec.id(s, "k") != s.id("k") {
-		t.Fatal("/处罚 面板的 custom_id 变了")
+	names := func(ps []config.PunishPreset) []string {
+		var out []string
+		for _, p := range ps {
+			out = append(out, p.Name)
+		}
+		return out
+	}
+	can := func(acts ...string) func(string) bool { return func(a string) bool { return slices.Contains(acts, a) } }
+	if got := names(visiblePresets(cfg, policy.Subject{RoleIDs: []string{"反商"}}, can(KindAffPunish, fourword.KindPunish), true)); !slices.Equal(got, []string{"寻求付费服务", "aff", "四字", "大家都有"}) {
+		t.Fatalf("反商：%v", got)
+	}
+	if got := names(visiblePresets(cfg, policy.Subject{RoleIDs: []string{"风纪"}}, can(), true)); !slices.Equal(got, []string{"大家都有"}) {
+		t.Fatalf("风纪：%v", got)
+	}
+	if got := names(visiblePresets(cfg, policy.Subject{RoleIDs: []string{"管理"}}, can(KindAffPunish, fourword.KindPunish), false)); !slices.Equal(got, []string{"寻求付费服务", "aff", "大家都有"}) {
+		t.Fatalf("没配 four_word：%v", got)
+	}
+}
+
+// 旧的中层面板 custom_id（mp:）换成 pn: 后能被处罚面板认出来。
+func TestMidPanelLegacyIDs(t *testing.T) {
+	s := panelState{Target: "14392718041988506845", Kind: "untimeout", Dur: 99, Reason: 99}
+	old := s.idWith(mpPrefix, "go")
+	op, got, ok := parseStateWith(pnPrefix, pnPrefix+strings.TrimPrefix(old, mpPrefix))
+	if !ok || op != "go" || got != s {
+		t.Fatalf("旧 custom_id 换不回来：%s", old)
+	}
+	if midEntrySpec.prefix != pnPrefix || midEntrySpec == punishSpec {
+		t.Fatal("/中层 处罚应打开同一个面板（同一个前缀）")
 	}
 }
 
@@ -130,24 +164,5 @@ func TestInMidList(t *testing.T) {
 	cfg.MidTier.AllowedRoles = []string{"10"}
 	if m := MidFromConfig(cfg); m.MaxTimeout() != 28*day || m.Source != store.MidTierFromConfig || m.AllowedRoles[0] != "10" {
 		t.Fatalf("配置初始值不对：%+v", m)
-	}
-}
-
-// 反商业化委员会只有四字、aff：面板只列这几项，也不显示中层上限。
-func TestMidViewAntiCommercialOnly(t *testing.T) {
-	m := store.MidTier{MaxTimeoutS: 28 * 86400, MaxWarnS: 60 * 86400}
-	pass := map[string]bool{KindAffPunish: true, KindAffBackfill: true, fourword.KindPunish: true, fourword.KindRestore: true}
-	v := midView(m, func(a string) bool { return pass[a] })
-	want := []string{KindAffPunish, KindAffBackfill, fourword.KindPunish, fourword.KindRestore}
-	if !slices.Equal(v.kinds, want) {
-		t.Fatalf("反商业化委员会的种类不对：%v", v.kinds)
-	}
-	if n := midSpec.note(v); n != "" {
-		t.Fatalf("只有四字、aff 时不该显示中层上限：%q", n)
-	}
-	// 风纪委员（只有中层动作）看不到四字、aff
-	v = midView(m, func(a string) bool { return slices.Contains(MidActions(), a) })
-	if !slices.Equal(v.kinds, []string{"timeout", "warn", "untimeout"}) || midSpec.note(v) == "" {
-		t.Fatalf("风纪委员的种类不对：%v", v.kinds)
 	}
 }

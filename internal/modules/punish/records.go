@@ -5,7 +5,10 @@ package punish
 //   - /查记录：不填人＝本服最近的处罚；填「用户」＝这个人的全部处罚（离开了的人也行）；填「编号」＝只看这一条。
 //   - 面板上可以换人（下拉选人或输入 ID）、按种类筛、翻页。导入的历史记录标出来源。
 //   - 谁能用：能力表里有 history 的人（管理组、总管理、风纪委员、反商业化委员会）。每次查都记一笔日志。
-//   - 有 revoke 的人，查某个人时每条带「撤销」按钮（撤销走原来的统一流程，原处罚人或职务更高的人才能撤）。
+//   - 「选一条记录处理」：弹出那条记录的详情，带「改理由」「撤销」「提前解除 / 解封」（权限在点的时候查，见 reason.go、lift.go）。
+//   - 查某个人时还有「四字恢复」「补记 1 次 aff」（能力表有 fourword_restore / aff_backfill 才出现）。
+//   - 查某个人时还有「按 ID 解封」（能力表有 unban 才出现）：不用先找到封禁记录，直接解封这个人。
+//     给别的 bot 封的、导入的历史记录里的封禁用（这些记录不能在「选一条记录处理」里选）。和记录上的「解封」走同一个流程。
 
 import (
 	"context"
@@ -16,7 +19,9 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
+	"github.com/Odysseia-Works/Odysseia-bot-of/internal/config"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/core"
+	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/fourword"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/policy"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/store"
 )
@@ -152,10 +157,18 @@ func recordDetail(rt *core.Runtime, actor policy.Subject, p *store.Punishment) (
 			fmt.Fprintf(&b, "\n%s <@%s>：%s → %s", ed.At.In(jst).Format("01-02 15:04"), ed.By, truncate(ed.OldReason, 150), truncate(ed.NewReason, 150))
 		}
 	}
+	if edits, err := rt.Store.DurationEdits(context.Background(), p.ID); err == nil && len(edits) > 0 {
+		b.WriteString("\n\n时长修改过：")
+		for _, ed := range edits {
+			fmt.Fprintf(&b, "\n%s <@%s>：%s → %s", ed.At.In(jst).Format("01-02 15:04"), ed.By,
+				config.HumanDuration(ed.OldExpires.Sub(p.CreatedAt).Round(time.Minute)), config.HumanDuration(ed.NewExpires.Sub(p.CreatedAt).Round(time.Minute)))
+		}
+	}
 	e := &discordgo.MessageEmbed{Title: fmt.Sprintf("处罚记录 %d", p.ID), Description: truncate(b.String(), 4000), Color: 0xE04040}
 	var comps []discordgo.MessageComponent
 	if p.RevokedAt.IsZero() && !store.IsHistorySource(p.Source) {
-		comps = recordButtons(p.ID) // 改理由、撤销（没权限的人点了只回一句话）
+		// 改理由、改时长（还在生效的禁言、警告）、撤销、提前解除 / 解封，同一次处罚还有没撤的禁言 / 警告时加「一起撤销」（没权限的人点了只回一句话）
+		comps = recordButtons(p.ID, p.Kind, liftable(p, time.Now()), durationEditable(p, time.Now()), len(revokePair(context.Background(), rt, p)) > 0)
 	}
 	comps = append(comps, discordgo.ActionsRow{Components: []discordgo.MessageComponent{
 		discordgo.Button{Label: "看这个人的全部记录", Style: discordgo.SecondaryButton, CustomID: rcState{User: p.UserID}.id("go")},
@@ -194,16 +207,35 @@ func renderRecords(ctx context.Context, rt *core.Runtime, guildID string, actor 
 	}
 	b.WriteString("\n〔〕里是导入的历史记录来自哪个 bot。看某一条的完整内容：`/查记录 编号:数字`。")
 	var comps []discordgo.MessageComponent
-	if s.User != "" && rt.Policy.Can(actor, kindRevoke) {
-		var ids []int64
-		for _, p := range list {
-			if p.RevokedAt.IsZero() && !store.IsHistorySource(p.Source) {
-				ids = append(ids, p.ID)
-			}
+	// 选一条记录处理：弹出那条记录的详情，带「改理由」「撤销」「提前解除 / 解封」
+	var opts []discordgo.SelectMenuOption
+	for _, p := range list {
+		if !p.RevokedAt.IsZero() || store.IsHistorySource(p.Source) {
+			continue
 		}
-		if len(ids) > 0 {
-			b.WriteString("\n要撤销哪条，点下面对应编号的「撤销」（原处罚人或职务比他高的人才能撤）。导入的历史记录不能在这里撤销。")
-			comps = append(comps, revokeRows(ids[:min(len(ids), 5)])...)
+		opts = append(opts, discordgo.SelectMenuOption{Label: truncate(fmt.Sprintf("%d %s", p.ID, kindLabel(p.Kind)), 100),
+			Value: strconv.FormatInt(p.ID, 10), Description: truncate(p.Reason, 100)})
+	}
+	if len(opts) > 0 {
+		b.WriteString("\n要改理由、撤销、提前解除或解封哪条，在下面「选一条记录处理」里选。导入的历史记录不能在这里处理。")
+		comps = append(comps, discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.SelectMenu{
+			CustomID: s.id("p"), Placeholder: "选一条记录处理（改理由 / 改时长 / 撤销 / 提前解除 / 解封）", Options: opts}}})
+	}
+	// 查人时：按 ID 解封、四字恢复、aff 补录
+	if s.User != "" {
+		var extra []discordgo.MessageComponent
+		if rt.Policy.Can(actor, "unban") {
+			b.WriteString("\n找不到能选的封禁记录（别的 bot 封的、导入的历史记录）也能解封：点下面「按 ID 解封」，或直接用 /解封。")
+			extra = append(extra, discordgo.Button{Label: "按 ID 解封", Style: discordgo.SecondaryButton, CustomID: s.id("ub")})
+		}
+		if rt.Cfg.FourWord.Enabled() && rt.Policy.Can(actor, fourword.KindRestore) {
+			extra = append(extra, discordgo.Button{Label: "四字恢复", Style: discordgo.SecondaryButton, CustomID: s.id("fw")})
+		}
+		if rt.Policy.Can(actor, KindAffBackfill) {
+			extra = append(extra, discordgo.Button{Label: "补记 1 次 aff", Style: discordgo.SecondaryButton, CustomID: s.id("ab")})
+		}
+		if len(extra) > 0 {
+			comps = append(comps, discordgo.ActionsRow{Components: extra})
 		}
 	}
 	e := &discordgo.MessageEmbed{Title: title, Description: truncate(b.String(), 4000), Color: 0xE04040}
@@ -241,6 +273,9 @@ func handleRecordsComponent(ctx context.Context, rt *core.Runtime, i *discordgo.
 	}
 	actor := core.SubjectOf(i.Member)
 	switch op {
+	case "p", "fw", "ab":
+		recordAction(ctx, rt, i, actor, op, s)
+		return true
 	case "id":
 		_ = rt.S.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 			Type: discordgo.InteractionResponseModal,
@@ -252,6 +287,9 @@ func handleRecordsComponent(ctx context.Context, rt *core.Runtime, i *discordgo.
 				}}}},
 			},
 		})
+		return true
+	case "ub", "ubm":
+		unbanByID(ctx, rt, i, actor, op, s)
 		return true
 	case "im":
 		uid := parseUserID(modalValues(i.ModalSubmitData())["uid"])
@@ -289,4 +327,70 @@ func handleRecordsComponent(ctx context.Context, rt *core.Runtime, i *discordgo.
 			AllowedMentions: &discordgo.MessageAllowedMentions{}},
 	})
 	return true
+}
+
+// unbanByID 查记录面板上的「按 ID 解封」：ub 弹出填理由的表单，ubm 提交后交给统一流程（和记录上的「解封」一样是 unban）。
+// 不看有没有封禁记录；这个人其实没被封时，执行那一步会报 Discord 的错。
+func unbanByID(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, actor policy.Subject, op string, s rcState) {
+	switch {
+	case s.User == "":
+		rt.ReplyEphemeral(i, "请先选人。")
+		return
+	case !rt.Policy.Can(actor, "unban"):
+		rt.ReplyEphemeral(i, "❌ 你不能解封，需要的话请找管理组。")
+		return
+	}
+	if why := recordsGate(ctx, rt, i, actor, s.User); why != "" {
+		rt.ReplyEphemeral(i, "❌ "+why)
+		return
+	}
+	if op == "ub" {
+		data := &discordgo.InteractionResponseData{CustomID: s.id("ubm"), Title: "按 ID 解封",
+			Components: []discordgo.MessageComponent{textRow(fReason, "解封理由", discordgo.TextInputShort, "", "会写进公示", true, 300)}}
+		if err := rt.S.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseModal, Data: data}); err != nil {
+			rt.Log.Warn("弹出按 ID 解封表单失败", "err", err)
+		}
+		return
+	}
+	reason := modalValues(i.ModalSubmitData())[fReason]
+	rt.DeferEphemeral(i) // 确认卡另回一条，不改查记录面板
+	rt.Propose(ctx, i, &core.Action{Kind: "unban", Targets: []string{s.User}, Reason: reason})
+}
+
+// recordAction 查记录面板上的「选一条记录处理」「四字恢复」「补记 1 次 aff」。
+func recordAction(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, actor policy.Subject, op string, s rcState) {
+	if why := recordsGate(ctx, rt, i, actor, s.User); why != "" {
+		rt.ReplyEphemeral(i, "❌ "+why)
+		return
+	}
+	switch op {
+	case "p":
+		v := i.MessageComponentData().Values
+		if len(v) == 0 {
+			return
+		}
+		pid, _ := strconv.ParseInt(v[0], 10, 64)
+		p, err := rt.Store.GetPunishment(ctx, pid)
+		if err != nil || p == nil {
+			rt.ReplyEphemeral(i, fmt.Sprintf("❌ 没有编号 %s 的处罚记录。", v[0]))
+			return
+		}
+		e, comps := recordDetail(rt, actor, p)
+		_ = rt.S.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseChannelMessageWithSource,
+			Data: &discordgo.InteractionResponseData{Embeds: []*discordgo.MessageEmbed{e}, Components: comps,
+				Flags: discordgo.MessageFlagsEphemeral, AllowedMentions: &discordgo.MessageAllowedMentions{}},
+		})
+	case "fw", "ab":
+		if s.User == "" {
+			rt.ReplyEphemeral(i, "请先选人。")
+			return
+		}
+		rt.DeferEphemeral(i) // 确认卡另回一条，不改查记录面板
+		if op == "fw" {
+			rt.Propose(ctx, i, fourword.Action(false, s.User, ""))
+		} else {
+			rt.Propose(ctx, i, AffAction(true, s.User, "", "", ""))
+		}
+	}
 }

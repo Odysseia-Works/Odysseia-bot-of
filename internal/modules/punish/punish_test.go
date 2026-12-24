@@ -59,7 +59,7 @@ func TestPublicEmbed(t *testing.T) {
 	}{
 		{"timeout", "🔇 禁言通告", "时长,成员,管理员,原因,警告时长,处罚范围,批准人,处罚编号", 0xF39C12,
 			func(n *Announcement) {
-				n.Duration, n.WarnDuration, n.Ref, n.ApproverID, n.PunishmentID, n.WarnID = time.Hour, 7*24*time.Hour, "#12", "a", 5, 6
+				n.Duration, n.WarnDuration, n.Ref, n.ApproverID, n.PunishmentID, n.WarnID = time.Hour, 7*24*time.Hour, "#5", "a", 5, 6
 			}},
 		{"warn", "⚠️ 警告通告", "时长,成员,管理员,原因,处罚范围,处罚编号", 0xF39C12,
 			func(n *Announcement) { n.Duration, n.PunishmentID = 7*24*time.Hour, 5 }},

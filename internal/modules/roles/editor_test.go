@@ -79,7 +79,7 @@ func TestApplySectionEachSection(t *testing.T) {
 		{"roles", map[string]string{"prerequisite": "100000000000000001", "forbid": "<@&200000000000000002>", "max_members": "5", "cooldown": "3d"}},
 		{"act", map[string]string{"channels": "300000000000000003 300000000000000013", "messages": "10", "daily": "50/3"}},
 		{"acct", map[string]string{"join_days": "30", "account_days": "90", "no_punish_days": "14"}},
-		{"time", map[string]string{"ask_every": "30d", "term_max": "60d"}},
+		{"time", map[string]string{"ask_every": "30d"}},
 		{"work", map[string]string{"reactions": "5", "min_post_age": "72h"}},
 		{"dm", map[string]string{"dm_approved": " 恭喜 "}},
 	}
@@ -103,7 +103,7 @@ func TestApplySectionEachSection(t *testing.T) {
 	if r.JoinDays != 30 || r.AccountDays != 90 || r.NoPunishDays != 14 {
 		t.Fatal("acct")
 	}
-	if r.Term == nil || r.Term.Max.D().Hours() != 60*24 {
+	if r.Term == nil || r.Term.AskEvery.D().Hours() != 30*24 {
 		t.Fatal("time")
 	}
 	if c := r.Creator; c == nil || c.Reactions != 5 || !reflect.DeepEqual(c.Sources, defSrc) {

@@ -1,6 +1,6 @@
 package contest
 
-// 权限照 TPB 的 contestPermissions.js，套进本 bot 的能力表：
+// 权限与 TPB 的 contestPermissions.js 对应，套进本 bot 的能力表：
 //
 //	管理员（TPB checkAdminPermission）     能力表里的 contest_admin（加上超管）
 //	审核员（checkContestReviewPermission） 管理员，或能力表里的 contest_review，或有数据库里「审核员身份组」之一

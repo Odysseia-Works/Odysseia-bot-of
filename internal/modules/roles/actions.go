@@ -9,6 +9,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
+	"github.com/Odysseia-Works/Odysseia-bot-of/internal/config"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/core"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/policy"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/store"
@@ -84,9 +85,15 @@ func (h roleHandler) Describe(rt *core.Runtime, a *core.Action) []string {
 	switch h.kind {
 	case kindAdd:
 		lines = []string{fmt.Sprintf("任命：给 <@%s> 加上 <@&%s>", target, a.RoleID)}
+		if rule := ruleOf(rt, a.RoleID); rule != nil && len(rule.Bundle) > 0 {
+			lines = append(lines, "配套身份组："+mentionAll(rule.Bundle))
+		}
 	case kindRemove:
 		lines = []string{fmt.Sprintf("卸任：摘掉 <@%s> 的 <@&%s>", target, a.RoleID)}
 		lines = append(lines, "如果有职务组以它为前置组，会被自动连带收回。")
+		if rule := ruleOf(rt, a.RoleID); rule != nil && len(rule.Bundle) > 0 {
+			lines = append(lines, "配套身份组一并摘掉："+mentionAll(rule.Bundle)+"（本人别的岗位还要用的保留）")
+		}
 	case kindClaim:
 		lines = []string{fmt.Sprintf("领取：给自己加上 <@&%s>", a.RoleID)}
 		if rule := ruleOf(rt, a.RoleID); rule != nil && len(rule.Bundle) > 0 {
@@ -143,10 +150,20 @@ func (h roleHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Acti
 		}
 		n.Kind = noticeAppoint
 		result = fmt.Sprintf("已给 <@%s> 加上 <@&%s>", uid, a.RoleID)
-		// 任命的组要是有到期或任期，也记一条发放记录，好按时收回、问留任
-		if rule := ruleOf(rt, a.RoleID); h.kind == kindAdd && rule != nil && (rule.ExpireAfter > 0 || rule.Term != nil) {
-			if err := rt.Store.AddGrant(ctx, store.RoleGrant{GuildID: a.GuildID, UserID: uid, RoleID: a.RoleID, Source: "appoint"}); err != nil {
-				rt.Log.Warn("记发放记录失败", "user", uid, "role", a.RoleID, "err", err)
+		if rule := ruleOf(rt, a.RoleID); h.kind == kindAdd && rule != nil {
+			// 一个岗位发多个组的（比如 提案执行监理 配套 提案议事督导、秘书组）：任命时一并发配套组，和申请通过时一样
+			given, failed := addBundle(rt, a, mem.Roles, rule.Bundle, opts)
+			if len(given) > 0 {
+				result += "（含配套身份组 " + mentionAll(given) + "）"
+			}
+			if len(failed) > 0 {
+				result += "；⚠️ 配套身份组 " + mentionAll(failed) + " 没发成功，请管理员手动补上"
+			}
+			// 任命的组要是有到期或任期，也记一条发放记录，好按时收回、问留任
+			if rule.ExpireAfter > 0 || rule.Term != nil {
+				if err := rt.Store.AddGrant(ctx, store.RoleGrant{GuildID: a.GuildID, UserID: uid, RoleID: a.RoleID, Bundle: given, Source: "appoint"}); err != nil {
+					rt.Log.Warn("记发放记录失败", "user", uid, "role", a.RoleID, "err", err)
+				}
 			}
 		}
 		if h.kind == kindClaim {
@@ -181,6 +198,10 @@ func (h roleHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Acti
 				if a.Extra["work_thread"] != "" {
 					recordCreatorApproval(ctx, rt, a)
 				}
+				// 凭作品领的：日志里带上作品链接和反应数，事后能直接查是哪个帖子（链接包尖括号，不展开预览）
+				if link := a.Extra["work_link"]; link != "" {
+					result += fmt.Sprintf(" · 作品 <%s>（反应 %s/%s）", link, a.Extra["reactions"], a.Extra["required"])
+				}
 			}
 		}
 	case kindRemove, kindUnclaim:
@@ -197,6 +218,28 @@ func (h roleHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Acti
 			n.Kind = noticeUnclaim
 			n.ActorID = ""
 			result = fmt.Sprintf("已退出 <@&%s>", a.RoleID)
+		}
+		// 卸的是一个岗位的主身份组：配套组一并摘（本人别的岗位还要用的留着）
+		rules := rulesOf(rt)
+		grants, _ := rt.Store.UserGrants(ctx, a.GuildID, uid)
+		var gone, stuck []string
+		for _, b := range bundleOnRemove(rules, a.RoleID, mem.Roles, grants) {
+			if err := rt.S.GuildMemberRoleRemove(a.GuildID, uid, b, opts...); err != nil {
+				rt.Log.Warn("摘配套身份组失败", "user", uid, "role", b, "err", err)
+				stuck = append(stuck, b)
+				continue
+			}
+			gone = append(gone, b)
+		}
+		if len(gone) > 0 {
+			result += "（含配套身份组 " + mentionAll(gone) + "）"
+		}
+		if len(stuck) > 0 {
+			result += "；⚠️ 配套身份组 " + mentionAll(stuck) + " 没摘掉，请管理员手动处理"
+		}
+		// 卸的只是配套组、岗位本身还在：提醒一下，免得以为整个岗位卸掉了
+		if owners := bundleOwners(rules, a.RoleID, without(mem.Roles, a.RoleID)); len(owners) > 0 && h.kind == kindRemove {
+			result += "；ℹ️ 只摘了这个配套组，<@" + uid + "> 还有岗位 " + mentionAll(owners) + "，要整个卸任请对 " + mentionAll(owners) + " 再用一次「职务 减」（会连同配套组一起摘）"
 		}
 		if len(cascade) > 0 {
 			result += "；依赖它的 " + mentionAll(cascade) + " 会被自动连带收回"
@@ -219,6 +262,49 @@ func (h roleHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Acti
 	}
 	rt.DM(uid, dm)
 	return result, nil
+}
+
+// bundleOnRemove 摘掉岗位主身份组 removed 时，哪些配套组也一并摘：规则里列的、本人现在有的，
+// 而且不是本人别的岗位（还留着的主身份组）的配套组，也不是别的现任发放记录要用的（比如秘书组同时是几个中层组的配套）。
+func bundleOnRemove(rules map[string]config.RoleApply, removed string, has []string, grants []store.RoleGrant) []string {
+	r, ok := rules[removed]
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, b := range r.Bundle {
+		if b == removed || !slices.Contains(has, b) || slices.Contains(out, b) {
+			continue
+		}
+		kept := false
+		for main, o := range rules {
+			if main != removed && slices.Contains(has, main) && (main == b || slices.Contains(o.Bundle, b)) {
+				kept = true
+				break
+			}
+		}
+		for _, g := range grants {
+			if !kept && g.RoleID != removed && (g.RoleID == b || slices.Contains(g.Bundle, b)) {
+				kept = true
+			}
+		}
+		if !kept {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// bundleOwners roleID 是本人现在哪些岗位（has 里的主身份组）的配套组。
+func bundleOwners(rules map[string]config.RoleApply, roleID string, has []string) []string {
+	var out []string
+	for main, r := range rules {
+		if main != roleID && slices.Contains(has, main) && slices.Contains(r.Bundle, roleID) {
+			out = append(out, main)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // addBundle 发配套身份组。已经有的跳过；发不成的不影响主身份组，返回给调用方写进结果里。

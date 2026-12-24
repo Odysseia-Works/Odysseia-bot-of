@@ -1,4 +1,4 @@
-// tpbimport-invite：把 TPB（旧 bot）分服受控邀请的数据（data/controlledInvite.sqlite）离线导入到本 bot 的数据库。
+// tpbimport-invite：把 TPB 分服受控邀请的数据（data/controlledInvite.sqlite）离线导入到本 bot 的数据库。
 //
 //	tpbimport-invite -tpb /path/to/TPB/data/controlledInvite.sqlite -db data/bot.db [-dry-run]
 //

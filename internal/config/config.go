@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,7 +41,9 @@ type Config struct {
 	// 键是身份组（名字或 ID）。
 	RoleApply map[string]RoleApply `yaml:"role_apply"`
 	Approval  Approval             `yaml:"approval"`
-	Reasons   []string             `yaml:"reasons"`
+	// Reasons 旧的全局常用理由。处罚面板的理由是手填的，面板不列这些；
+	// 留着只为旧配置还能读（能力表条目里的 reasons 限定仍然有效）。
+	Reasons []string `yaml:"reasons"`
 
 	Punish  Punish  `yaml:"punish"`
 	Archive Archive `yaml:"archive"`
@@ -74,6 +77,10 @@ type Config struct {
 	Verify Verify `yaml:"verify"`
 	// ControlledInvite 分服受控邀请（TPB 的 /分服受控邀请）。不写＝不开。见 invite.go。
 	ControlledInvite ControlledInvite `yaml:"controlled_invite"`
+	// InviteLog 进服、退服播报（谁邀请的、用的哪个链接、第几次加入、待了多久）。不写＝不开。见 invitelog.go。
+	InviteLog InviteLog `yaml:"invite_log"`
+	// Summary 频道总结（TPB 的 /总结频道内容 等，现在是 /总结）。AI 密钥只从环境变量 SUMMARY_API_KEY 读。
+	Summary Summary `yaml:"summary"`
 	// SelfMod 搬石公投（TPB 的自助管理投票）。不写＝不启用。
 	SelfMod SelfMod `yaml:"self_moderation"`
 	// MidTier 中层处罚（/中层）的初始设置：可用身份组、禁言和警告上限。之后以数据库为准（/中层配置）。见 midtier.go。
@@ -88,6 +95,21 @@ type Config struct {
 	Election Election `yaml:"election"`
 	// TitleGuard 标题规范（/标题规范）。不写＝不开。见 titleguard.go。
 	TitleGuard TitleGuard `yaml:"title_guard"`
+	// NoDelete 禁删频道（论坛或类别）：这些频道里的帖子，bot 一律不删帖、不删首楼，谁发起都不行（admin、帖主也不行），
+	// 能力表怎么写都不管用。用来保护提案区这类要留档的地方。删普通楼层、冲水（本来就跳过首楼）照旧。
+	NoDelete []string `yaml:"no_delete"`
+	// Ticket 工单（模块 ticket：入口面板、私密工单频道、归档导出、平台举报转开单）。不写＝不启用。见 ticket.go。
+	Ticket Ticket `yaml:"ticket"`
+	// IssueSync 开发服 bug 反馈帖同步到 GitHub issue（模块 issuesync）。不写＝不开。见 issuesync.go。
+	IssueSync IssueSync `yaml:"issue_sync"`
+	// Inbox 收件箱模块的配置。不写＝不开。见 inbox.go。
+	Inbox Inbox `yaml:"inbox"`
+	// ProposalGate 提案入口通行（模块 proposalgate：凭工单里发的许可进提案提交频道）。不写＝不启用。见 proposalgate.go。
+	ProposalGate ProposalGate `yaml:"proposal_gate"`
+	// WishBoard 许愿区（模块 wishboard：bot 代发愿望帖、认领、结愿）。不写＝不启用。见 wishboard.go。
+	WishBoard WishBoard `yaml:"wish_board"`
+	// RoleSync 主服和分服的身份组同步监控、修复（模块 rolesync）。不写＝不启用。见 rolesync.go。
+	RoleSync RoleSync `yaml:"role_sync"`
 }
 
 // NotifyRole 是一个可以自助领取的通知身份组。
@@ -247,10 +269,11 @@ type Approval struct {
 	ApproveTTL Duration       `yaml:"approve_ttl"`
 	PerHour    map[string]int `yaml:"per_hour"`
 	// DailyTargets 每人 24 小时内某个动作累计最多动多少人（批量类，比如 ban_batch: 500）。超管不受限。
-	// 本人确认即执行不变，只是给一个被盗或滥权账号能造成的破坏加天花板（体检 M7）。
+	// 本人确认即执行不变，只是给一个被盗或滥权账号能造成的破坏加天花板。
 	DailyTargets map[string]int `yaml:"daily_targets"`
 	// Escalate 删了恢复不了的特殊情形，额外要几位别的管理同意（不管能力表写的什么）：
 	//   ban_delete_messages  封禁（含批量永封）时选了顺便删消息
+	//   kick_delete_messages 踢出时选了顺便删消息
 	//   purge_all_guild      冲水选了全服务器范围
 	// 不写或 0＝不加。
 	Escalate map[string]int `yaml:"escalate"`
@@ -258,8 +281,45 @@ type Approval struct {
 
 // EscalateKeys approval.escalate 能写的情形。
 var EscalateKeys = map[string]string{
-	"ban_delete_messages": "封禁并删消息",
-	"purge_all_guild":     "全服冲水",
+	"ban_delete_messages":  "封禁并删消息",
+	"kick_delete_messages": "踢出并删消息",
+	"purge_all_guild":      "全服冲水",
+}
+
+// EscalateActions 能力表里的哪些动作会落进 approval.escalate 的哪种情形（具体到某一次操作算不算，
+// 由 core 的 escalateKey 按有没有选删消息、是不是全服范围来定）。两边要一致，core 的测试会对。
+var EscalateActions = map[string]string{
+	"ban":         "ban_delete_messages",
+	"ban_batch":   "ban_delete_messages",
+	"ban_request": "ban_delete_messages",
+	"kick":        "kick_delete_messages",
+	"purge":       "purge_all_guild",
+}
+
+// EscalateGaps 找出「能力表给了会删消息的动作，approval.escalate 却没写对应情形（或写了 0）」的地方，每种情形一句话。
+// 这种写法不算错（不写＝不加人），但多半是漏写：删了恢复不了的操作会变成本人确认就执行。
+// 所以只在启动和 -check 时提醒，不拦启动。
+func (c *Config) EscalateGaps() []string {
+	by := map[string][]string{}
+	for _, g := range c.Grants {
+		for action := range g.Actions {
+			key, ok := EscalateActions[action]
+			if !ok || c.Approval.Escalate[key] > 0 {
+				continue
+			}
+			if !slices.Contains(by[key], action) {
+				by[key] = append(by[key], action)
+			}
+		}
+	}
+	var out []string
+	for key, actions := range by {
+		sort.Strings(actions)
+		out = append(out, fmt.Sprintf("approval.escalate 没有写 %s（%s）：能力表里给了 %s，现在这种操作不会额外要别的管理同意。要加人就写 %s: 3 这样的人数",
+			key, EscalateKeys[key], strings.Join(actions, "、"), key))
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Punish 是处罚模块的开关。
@@ -267,6 +327,8 @@ type Punish struct {
 	// ChannelNotice 禁言、警告、踢出、封禁执行后，在发起操作的频道发一条简短的公开提示
 	// （不 @ 任何人）。不写＝开。
 	ChannelNotice *bool `yaml:"channel_notice"`
+	// Presets 处罚面板最上面的「违规类型」（见 punishpreset.go）。不写＝面板里没有这一格。
+	Presets []PunishPreset `yaml:"presets"`
 }
 
 // ChannelNoticeOn 返回是否在发起频道发公开提示，默认开。
@@ -278,14 +340,14 @@ type Archive struct {
 	InactiveAfter Duration `yaml:"inactive_after"`
 	MaxActive     int      `yaml:"max_active"`
 	// TriggerActive 触发线（缓冲）：活跃帖（扣掉长期无活动的）超过这个数才开始挤，一次挤回 MaxActive。
-	// 0 或不大于 MaxActive＝没有缓冲，一过 MaxActive 就挤（原 bot 的做法）。
+	// 0 或不大于 MaxActive＝没有缓冲，一过 MaxActive 就挤。
 	TriggerActive   int      `yaml:"trigger_active"`
 	PinnedKeepAlive Duration `yaml:"pinned_keepalive"`
 	Exclude         []string `yaml:"exclude"`
 	ReportChannel   string   `yaml:"report_channel"`
 	DryRun          bool     `yaml:"dry_run"`
-	// 以下照主服现在跑的 The Archive BOT（3 月版）补充，说明见 archive_extra.go。
-	// InactiveOff 关掉「多少天没动静就归档」（原归档 bot 没有这条，只有超上限才挤）。
+	// 以下是可选规则，说明见 archive_extra.go。
+	// InactiveOff 关掉「多少天没动静就归档」，只有超上限才挤。
 	InactiveOff bool `yaml:"inactive_off"`
 	// ProtectNew、Protected 新帖保护：保护频道里创建不满 ProtectNew 的帖子不归档。
 	ProtectNew Duration `yaml:"protect_new"`
@@ -454,6 +516,7 @@ func (c *Config) resolve() error {
 	c.resolveArchiveExtra(&errs)
 	c.SuperUsers = c.ids(c.SuperUsers, &errs, "super_users")
 	c.HonorRoles = c.ids(c.HonorRoles, &errs, "honor_roles")
+	c.NoDelete = c.ids(c.NoDelete, &errs, "no_delete")
 	seenAD := map[string]bool{}
 	for i := range c.AutoDelete {
 		a := &c.AutoDelete[i]
@@ -478,11 +541,19 @@ func (c *Config) resolve() error {
 	c.resolveCreatorReview(&errs)
 	c.resolveVerify(&errs)
 	c.resolveControlledInvite(&errs)
+	c.resolveInviteLog(&errs)
+	c.resolveIssueSync(&errs)
 	c.resolveSelfMod(&errs)
 	c.resolveMidTier(&errs)
+	c.resolvePunishPresets(&errs)
 	c.resolveThreadClean(&errs)
 	c.resolveRoleRotation(&errs)
 	c.resolveTitleGuard(&errs)
+	c.resolveTicket(&errs)
+	c.resolveInbox(&errs)
+	c.resolveProposalGate(&errs)
+	c.resolveWishBoard(&errs)
+	c.resolveRoleSync(&errs)
 	seenNotify := map[string]bool{}
 	for i := range c.NotifyRoles {
 		r := &c.NotifyRoles[i]
@@ -550,13 +621,19 @@ func (c *Config) validate() error {
 	errs = append(errs, c.Stats.problems()...)
 	errs = append(errs, c.validateVerify()...)
 	errs = append(errs, c.validateControlledInvite()...)
+	errs = append(errs, c.validateInviteLog()...)
+	errs = append(errs, c.Summary.problems()...)
 	errs = append(errs, c.validateSelfMod()...)
 	errs = append(errs, c.validateMidTier()...)
+	errs = append(errs, c.validatePunishPresets()...)
 	errs = append(errs, c.ThreadClean.problems()...)
 	errs = append(errs, c.Contest.problems()...)
 	errs = append(errs, c.RoleRotation.problems()...)
 	errs = append(errs, c.Election.problems()...)
 	errs = append(errs, c.TitleGuard.problems()...)
+	errs = append(errs, c.Ticket.problems()...)
+	errs = append(errs, c.IssueSync.problems()...)
+	errs = append(errs, c.Inbox.problems()...)
 	errs = append(errs, c.Approval.problems()...)
 	if len(errs) > 0 {
 		sort.Strings(errs)
@@ -634,8 +711,8 @@ func (f FourWord) problems(c *Config) []string {
 	if n := len([]rune(strings.TrimSpace(f.Message))); n == 0 || n > 1900 {
 		errs = append(errs, "four_word：要填 message（固定话术，1～1900 字）")
 	}
-	if f.Mute <= 0 || f.Mute.D() > 28*24*time.Hour {
-		errs = append(errs, "four_word.mute：禁言时长要大于 0、不超过 28 天")
+	if f.Mute <= 0 || f.Mute.D() > MaxMute {
+		errs = append(errs, "four_word.mute：禁言时长要大于 0、不超过 365 天")
 	}
 	if f.Warn <= 0 {
 		errs = append(errs, "four_word.warn：警告时长要大于 0")
@@ -712,8 +789,8 @@ func (a Aff) problems() []string {
 		if t.Mute <= 0 && t.Warn <= 0 {
 			errs = append(errs, fmt.Sprintf("aff.tiers 第 %d 档：禁言和警告不能都不写", i+1))
 		}
-		if t.Mute.D() > 28*24*time.Hour {
-			errs = append(errs, fmt.Sprintf("aff.tiers 第 %d 档：禁言最长 28 天", i+1))
+		if t.Mute.D() > MaxMute {
+			errs = append(errs, fmt.Sprintf("aff.tiers 第 %d 档：禁言最长 365 天", i+1))
 		}
 	}
 	return errs

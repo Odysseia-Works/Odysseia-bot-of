@@ -172,16 +172,25 @@ func (h threadHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Ac
 		}
 		// 公告要在归档前发，归档后再发消息会把帖子重新打开
 		postNotice(rt, a, fmt.Sprintf("🔒 **帖子锁上了**\n\n<@%s> · <t:%d:f>", a.ActorID, time.Now().Unix()))
+		// /帖子 锁定：在帖子里公示理由和是谁锁的（帖主自助菜单走上面的 postNotice）
+		noticeErr := postThreadOpNotice(ctx, rt, a, id)
 		if _, err := editChannel(ctx, rt, a, id, edit); err != nil {
 			return "", friendly(err)
 		}
+		res := "帖子已锁定"
 		if archive {
-			return "帖子锁上并归档了", nil
+			res = "帖子锁上并归档了"
 		}
-		return "帖子已锁定", nil
+		if noticeErr != nil {
+			res += "，但帖子里的公示没发出去：" + friendly(noticeErr).Error()
+		}
+		return res, nil
 	case "thread_unlock":
 		if _, err := editChannel(ctx, rt, a, id, &discordgo.ChannelEdit{Locked: boolp(false), Archived: boolp(false)}); err != nil {
 			return "", friendly(err)
+		}
+		if err := postThreadOpNotice(ctx, rt, a, id); err != nil {
+			return "帖子已解锁，但帖子里的公示没发出去：" + friendly(err).Error(), nil
 		}
 		return "帖子已解锁", nil
 	case "thread_archive":

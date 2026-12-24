@@ -5,8 +5,9 @@
 //	/管理 身份组 批量操作、/管理 身份组 任务   批量加减身份组（bulk.go）
 //	/管理 身份组 荣誉名单                       查看、修改荣誉身份组名单（只有 admin，honor.go）
 //	/管理 频道授权 用户id列表 [频道] [操作]       一次给多人在频道加/收回 看频道、发消息、附加文件、读历史（chanperm.go）
+//	/管理 论坛换标签 旧标签 新标签 [论坛]         把论坛里所有带旧标签的帖子换成新标签，已归档的也换（retag.go）
 //
-// 权限全部走能力表：invites_pause / invites_resume / thread_lock / thread_unlock / role_bulk / channel_grant。
+// 权限全部走能力表：invites_pause / invites_resume / thread_lock / thread_unlock / role_bulk / channel_grant / forum_retag。
 package manage
 
 import (
@@ -43,11 +44,13 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 	reason.MinLength = &one
 	return []*discordgo.ApplicationCommand{{
 		Name:        cmdManage,
-		Description: "管理：处罚、关门开门、锁帖、批量身份组、频道授权",
+		Description: "管理：处罚、关门开门、锁帖、批量身份组、频道授权、论坛换标签",
 		Options: []*discordgo.ApplicationCommandOption{
-			sub("处罚", "打开处罚面板：禁言、警告、封禁、查记录、撤销等",
+			sub("处罚", "打开处罚面板：禁言、警告期、封禁（违规类型可选）；查记录、撤销、解除用 /查记录",
 				&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionUser, Name: "用户", Description: "可选：预先选好处罚对象"}),
 			sub("改理由", "改一条处罚的理由（公示里换成新理由，修改记录发 bot 监控频道）",
+				&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionInteger, Name: "编号", Description: "处罚编号（公示和查记录里有）", Required: true, MinValue: &minID}),
+			sub("改时长", "改禁言、警告的时长（填错时间时用，马上生效）",
 				&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionInteger, Name: "编号", Description: "处罚编号（公示和查记录里有）", Required: true, MinValue: &minID}),
 			sub("批量永封", "一次永久封禁多个人（最多 200 个）：贴用户 ID 名单，公示频道发汇总、子区里每人一条"),
 			sub("关门", "暂停服务器邀请并交由 Bot 自动续期托管",
@@ -58,6 +61,7 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 			sub("解锁", "解锁白名单内的已锁定帖子并公示",
 				strOpt("帖子id", "论坛帖子或文字频道子区的 ID", true, 0)),
 			chanGrantSub(),
+			forumRetagSub(),
 			{
 				Type: discordgo.ApplicationCommandOptionSubCommandGroup, Name: "身份组", Description: "给一批成员加或减身份组，先预览再执行",
 				Options: []*discordgo.ApplicationCommandOption{
@@ -80,6 +84,13 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 }
 
 func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate) bool {
+	if i.Type == discordgo.InteractionApplicationCommandAutocomplete && i.ApplicationCommandData().Name == cmdManage {
+		// 只有「论坛换标签」的两个标签选项带自动补全
+		if name, _ := core.Options(i); name == subRetag {
+			retagAutocomplete(ctx, rt, i)
+		}
+		return true
+	}
 	if i.Type != discordgo.InteractionApplicationCommand || i.ApplicationCommandData().Name != cmdManage {
 		return false
 	}
@@ -93,6 +104,8 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 		punish.OpenPunishPanel(ctx, rt, i, punish.OptionUser(i, o.ID("用户")))
 	case "改理由":
 		punish.OpenReasonEdit(ctx, rt, i, o.Int("编号"))
+	case "改时长":
+		punish.OpenDurationEdit(ctx, rt, i, o.Int("编号"))
 	case "批量永封":
 		punish.OpenBatchBan(ctx, rt, i)
 	case "关门":
@@ -105,6 +118,8 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 		threads.ProposeModLock(ctx, rt, i, o.String("帖子id"), "", true)
 	case "频道授权":
 		onChanGrant(ctx, rt, i, o.String("用户id列表"), o.ID("频道"), o.String("操作"))
+	case subRetag:
+		onForumRetag(ctx, rt, i, o.String(optRetagFrom), o.String(optRetagTo), o.ID(optRetagForum))
 	case "身份组 批量操作":
 		onBulkStart(ctx, rt, i, o.String("操作"), o.ID("身份组"), o.String("用户id列表"), "", o.String("荣誉资格"))
 	case "身份组 任务":

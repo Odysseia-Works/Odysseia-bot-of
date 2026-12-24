@@ -1,13 +1,14 @@
 // Package botmsg 是「机器人消息」模块：让管理组以 bot 的名义正式发言，
 // 并维护 bot 发出的常驻消息（规则、公告、置顶说明）。
 //
-//	/机器人消息 编辑｜发送｜发帖｜替换｜撤销｜历史｜呼叫所有人（呼叫所有人见 call.go，原 /呼叫所有人）
+//	/机器人消息 编辑｜发送｜发帖｜替换｜撤销｜历史｜呼叫所有人｜推送通知（呼叫所有人见 call.go，原 /呼叫所有人；推送通知见 push.go）
 //
-// 消息右键菜单最多 5 个，所以编辑不放右键，用 /机器人消息 编辑（贴消息链接）。
+// 右键消息 →「编辑机器人消息」和 /机器人消息 编辑（贴消息链接）是同一个功能：都只能改这个 bot 自己发的消息，
+// 都看能力表的 botmsg_edit。（Discord 以前每个 bot 最多 5 个消息右键菜单，所以原来没放右键；现在上限是 15 个。）
 //
 //   - 谁能用写在能力表里（botmsg_send / botmsg_send_ping / botmsg_edit）；
 //   - 每次发送、改动都走统一流程，日志频道留一条记录（谁让 bot 发了什么、改动前后的内容）；
-//   - 改动历史存在 bot 的数据库里，旧 bot 的历史可以搬过来（见 Start）。
+//   - 改动历史存在 bot 的数据库里，TPB 的历史可以导进来（见 Start）。
 package botmsg
 
 import (
@@ -26,6 +27,7 @@ import (
 
 const (
 	cmdMain     = "机器人消息"
+	MenuEdit    = "编辑机器人消息" // 消息右键菜单
 	subEdit     = "编辑"
 	subSend     = "发送"
 	subThread   = "发帖"
@@ -58,7 +60,7 @@ const (
 
 	// 发帖的标题和标签放不进表单的 custom_id，弹表单期间先记在内存里。
 	forumStateTTL = 20 * time.Minute
-	// 启动时如果设了这个环境变量，就把 TPB 的 botMessage.sqlite 里的改动记录搬过来（搬过的会跳过）。
+	// 启动时如果设了这个环境变量，就把 TPB 的 botMessage.sqlite 里的改动记录导进来（导过的会跳过）。
 	envImport = "TPB_BOTMSG_DB"
 
 	msgOptionDesc = "消息链接或消息 ID"
@@ -135,8 +137,10 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 				sub(subUndo, "把 bot 的消息退回上一次改动前的样子", str(optMessage, msgOptionDesc, true)),
 				sub(subHistory, "看一条 bot 消息被改过几次、谁改的", str(optMessage, msgOptionDesc, true)),
 				callOption(),
+				pushOption(),
 			},
 		},
+		{Type: discordgo.MessageApplicationCommand, Name: MenuEdit},
 	}
 }
 
@@ -278,8 +282,13 @@ func fetch(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate
 		if why := notOurs(rt, msg); why != "" {
 			return nil, why
 		}
-		if name := protectedChannel(rt.Cfg, i.GuildID, ch.ID); name != "" {
-			return nil, fmt.Sprintf("❌ <#%s> 是%s，里面的 bot 消息是留档记录，不能编辑。", ch.ID, name)
+		// 留档频道下面的子区、帖子也不能改：整条上级链逐级查，上级查不到时宁可不让改
+		chain, _, err := rt.ChannelChain(ctx, ch.ID)
+		if err != nil {
+			return nil, fmt.Sprintf("❌ 没查到 <#%s> 的上级频道，确认不了它是不是留档频道，先不让编辑。过一会儿再试。", ch.ID)
+		}
+		if id, name := protectedChain(rt.Cfg, i.GuildID, chain); name != "" {
+			return nil, fmt.Sprintf("❌ %s，里面的 bot 消息是留档记录，不能编辑。", protectedWhere(ch.ID, id, name))
 		}
 	}
 	return msg, ""
@@ -330,6 +339,11 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 		return true
 	}
 	switch {
+	case data.CommandType == discordgo.MessageApplicationCommand:
+		if data.Name != MenuEdit {
+			return false
+		}
+		m.editByID(ctx, rt, i, data.TargetID)
 	case data.Name == cmdMain:
 		sub, o := core.Options(i)
 		switch sub {
@@ -347,6 +361,8 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 			m.cmdHistory(ctx, rt, i, o)
 		case subCall:
 			handleCall(ctx, rt, i)
+		case subPush:
+			handlePush(ctx, rt, i)
 		default:
 			rt.ReplyEphemeral(i, "❌ 不认识这个子指令。")
 		}
@@ -398,11 +414,16 @@ func picker(msg *discordgo.Message) (string, []discordgo.MessageComponent) {
 }
 
 func (m *Module) cmdEdit(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, o core.Opts) {
+	m.editByID(ctx, rt, i, o.String(optMessage))
+}
+
+// editByID 打开「要改哪一部分」的面板。ref 是消息链接或 ID；右键菜单传的是被点的那条消息的 ID（就在当前频道）。
+func (m *Module) editByID(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, ref string) {
 	if !may(rt, i, kindEdit) {
 		return
 	}
 	rt.Defer(i)
-	msg, why := fetch(ctx, rt, i, o.String(optMessage), true)
+	msg, why := fetch(ctx, rt, i, ref, true)
 	if why != "" {
 		rt.ReplyEphemeral(i, why)
 		return

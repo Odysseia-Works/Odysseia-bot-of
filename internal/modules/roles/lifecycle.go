@@ -3,10 +3,10 @@ package roles
 // 发出去以后的时间限制（都按发放记录 role_grants 算，记录在 SQLite 里，重启不丢）：
 //
 //	expire_after  发放后到期自动摘组，私信本人、记日志。
-//	term          任期轮换：每 ask_every 私信本人「留任 / 卸任」按钮，点卸任立即摘组并公示，不回复照旧留任；
-//	              到 max 自动卸任、公示、私信说明可以重新申请。
+//	term          任期：每 ask_every 私信本人「留任 / 卸任」按钮。点留任从点击时重新计期；点卸任立即摘组并公示；
+//	              不回复照旧留任，过 ask_every 再问。任期不会自动卸任。
 //
-// 起点：本 bot 发的用发放时间；从 TPB 导入、切换当天补登记的现任从导入那一刻（切换那天）算。
+// 起点：点过留任的用最后一次点击的时间；没点过的，本 bot 发的用发放时间；从 TPB 导入、切换当天补登记的现任从导入那一刻（切换那天）算。
 // bot 暂停时不处理，恢复后按时间补做（到点的事件不会丢：每次都按「现在」和起点重新算）。
 // 同一组人很多时分批做：每轮最多 lifecycleBatch 件、每件之间停 lifecyclePace，免得撞 Discord 限速。
 //
@@ -31,19 +31,18 @@ import (
 type lifeStep int
 
 const (
-	stepNone    lifeStep = iota
-	stepAsk              // 私信问留任
-	stepExpire           // 有效期到了，收回
-	stepTermEnd          // 任期满了，卸任
+	stepNone   lifeStep = iota
+	stepAsk             // 私信问留任
+	stepExpire          // 有效期到了，收回
 )
 
 func (s lifeStep) String() string {
-	return [...]string{"none", "ask", "expire", "term_end"}[s]
+	return [...]string{"none", "ask", "expire"}[s]
 }
 
-// nextLifeStep 一条发放记录现在该做什么。start 是任期起点，lastAsk 是上一次问留任的时间（没问过是零值）。
+// nextLifeStep 一条发放记录现在该做什么。start 是任期起点（store.RoleGrant.TermStart），lastAsk 是上一次问留任的时间（没问过是零值）。
 //
-// 问留任的时间点是 start + k*ask_every（k=1,2,…），不含到 max 那一刻（那时直接卸任）。
+// 问留任的时间点是 start + k*ask_every（k=1,2,…）。
 // 暂停期间错过的几次只补问一次：lastAsk 落在第 k 个时间点之后，就算第 k 次已经问过了。
 func nextLifeStep(rule *config.RoleApply, start, lastAsk, now time.Time) lifeStep {
 	if rule == nil || start.IsZero() {
@@ -56,9 +55,6 @@ func nextLifeStep(rule *config.RoleApply, start, lastAsk, now time.Time) lifeSte
 	t := rule.Term
 	if t == nil {
 		return stepNone
-	}
-	if t.Max > 0 && age >= t.Max.D() {
-		return stepTermEnd
 	}
 	if t.AskEvery <= 0 || age < t.AskEvery.D() {
 		return stepNone
@@ -80,7 +76,7 @@ type lifeTask struct {
 	Step  lifeStep
 }
 
-// planLifecycle 按规则和发放记录排出这一轮要做的事：先收回（到期、任期满），再问留任；最多 limit 件。
+// planLifecycle 按规则和发放记录排出这一轮要做的事：先收回（到期），再问留任；最多 limit 件。
 func planLifecycle(rules map[string]config.RoleApply, grants []store.RoleGrant, now time.Time, limit int) []lifeTask {
 	var ends, asks []lifeTask
 	for _, g := range grants {
@@ -88,8 +84,8 @@ func planLifecycle(rules map[string]config.RoleApply, grants []store.RoleGrant, 
 		if !ok {
 			continue
 		}
-		switch st := nextLifeStep(&r, g.GrantedAt, g.LastAskAt, now); st {
-		case stepExpire, stepTermEnd:
+		switch st := nextLifeStep(&r, g.TermStart(), g.LastAskAt, now); st {
+		case stepExpire:
 			ends = append(ends, lifeTask{g, st})
 		case stepAsk:
 			asks = append(asks, lifeTask{g, st})
@@ -119,8 +115,8 @@ const (
 	lifecycleBatch = 20
 	lifecyclePace  = 1500 * time.Millisecond
 
-	termKeep = "rt:k:" // 私信里的「留任」：rt:k:<发放记录编号>
-	termQuit = "rt:q:" // 私信里的「卸任」：rt:q:<发放记录编号>
+	TermKeepPrefix = "rt:k:" // 私信里的「留任」：rt:k:<发放记录编号>
+	TermQuitPrefix = "rt:q:" // 私信里的「卸任」：rt:q:<发放记录编号>
 )
 
 func lifecycleLoop(ctx context.Context, rt *core.Runtime) {
@@ -165,35 +161,49 @@ func runLifecycle(ctx context.Context, rt *core.Runtime, now time.Time) {
 			time.Sleep(lifecyclePace)
 		}
 		r := rules[task.Grant.RoleID]
+		// 这一轮排队的时候本人可能刚点了留任或卸任，动手前重新看一眼
+		cur, active, err := rt.Store.GetGrant(ctx, task.Grant.ID)
+		if err != nil || !active || nextLifeStep(&r, cur.TermStart(), cur.LastAskAt, now) != task.Step {
+			continue
+		}
+		task.Grant = cur
 		switch task.Step {
 		case stepAsk:
 			askTerm(ctx, rt, task.Grant, &r, now)
 		case stepExpire:
 			endGrant(ctx, rt, task.Grant, &r, noticeExpire, "expired", "")
-		case stepTermEnd:
-			endGrant(ctx, rt, task.Grant, &r, noticeTermEnd, "term_max", "任期满 "+config.HumanDuration(r.Term.Max.D()))
 		}
 	}
 }
 
 // askTerm 私信问留任。先记下「问过了」再发，私信发不出去也不会每分钟重问。
+//
+// 组已经被别的途径摘掉、或者人已经不在服务器的，不发私信，把这条现任记录结束掉（不公示：组早就没了）。
 func askTerm(ctx context.Context, rt *core.Runtime, g store.RoleGrant, rule *config.RoleApply, now time.Time) {
+	mem, err := rt.Member(ctx, g.GuildID, g.UserID)
+	if err != nil {
+		rt.Log.Warn("任期问询：查成员失败，下一轮再试", "user", g.UserID, "err", err)
+		return
+	}
+	if !stillHolds(mem, g.RoleID) {
+		if ok, err := rt.Store.EndGrantByID(ctx, g.ID, "sync_missing_role", now); err == nil && ok {
+			_ = rt.Store.Log(ctx, "", "", "term_ask_stale", map[string]any{"grant": g.ID, "user_id": g.UserID, "role_id": g.RoleID})
+			rt.Audit(g.GuildID, fmt.Sprintf("🗓️ **任期问询** · <@%s> 已经没有 <@&%s>，没发私信，现任记录已结束", g.UserID, g.RoleID))
+		}
+		return
+	}
 	if ok, err := rt.Store.MarkAsked(ctx, g.ID, now); err != nil || !ok {
 		return
 	}
 	label := applyLabel(rt, g.GuildID, g.RoleID, rule)
-	text := fmt.Sprintf("你好！你在「%s」担任 **%s** 已经 %s 了。\n请问是否继续留任？点「留任」或「卸任」（不回复视为留任）。",
-		guildName(rt, g.GuildID), label, config.HumanDuration(now.Sub(g.GrantedAt).Truncate(time.Hour)))
-	if t := rule.Term; t != nil && t.Max > 0 {
-		text += fmt.Sprintf("\n任期满 %s（<t:%d:f>）会自动卸任，之后可以重新申请。", config.HumanDuration(t.Max.D()), g.GrantedAt.Add(t.Max.D()).Unix())
-	}
+	text := askText(guildName(rt, g.GuildID), label, rule.Term, g.TermStart(), now)
 	id := strconv.FormatInt(g.ID, 10)
 	ch, err := rt.S.UserChannelCreate(g.UserID)
 	if err == nil {
 		_, err = rt.S.ChannelMessageSendComplex(ch.ID, &discordgo.MessageSend{Content: text, Components: []discordgo.MessageComponent{
 			discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-				discordgo.Button{Label: "留任", Style: discordgo.SuccessButton, CustomID: termKeep + id},
-				discordgo.Button{Label: "卸任", Style: discordgo.DangerButton, CustomID: termQuit + id},
+				discordgo.Button{Label: "留任", Style: discordgo.SuccessButton, CustomID: TermKeepPrefix + id},
+				discordgo.Button{Label: "卸任", Style: discordgo.DangerButton, CustomID: TermQuitPrefix + id},
 			}},
 		}})
 	}
@@ -205,6 +215,30 @@ func askTerm(ctx context.Context, rt *core.Runtime, g store.RoleGrant, rule *con
 	rt.Audit(g.GuildID, fmt.Sprintf("🗓️ **任期问询** · <@%s> · <@&%s> · 发放于 <t:%d:D>%s", g.UserID, g.RoleID, g.GrantedAt.Unix(), note))
 }
 
+// askText 留任私信。
+func askText(guild, label string, t *config.ApplyTerm, start, now time.Time) string {
+	every := config.HumanDuration(t.AskEvery.D())
+	return fmt.Sprintf("你好！你在「%s」担任 **%s**，这一任已经 %s 了。请问是否继续留任？\n\n"+
+		"· 点「留任」：从点击时重新计期，%s后再问你。\n"+
+		"· 点「卸任」：马上卸任，以后可以重新申请。\n"+
+		"· 不点：视为留任，不会自动卸任，%s后再问你。",
+		guild, label, config.HumanDuration(now.Sub(start).Truncate(time.Hour)), every, every)
+}
+
+// keepText 点了留任之后的回执。
+func keepText(t *config.ApplyTerm, at time.Time) string {
+	s := "✅ 已确认留任，感谢！"
+	if t == nil || t.AskEvery <= 0 {
+		return s
+	}
+	return s + fmt.Sprintf("\n从现在重新计期，下次 <t:%d:D> 再问你。", at.Add(t.AskEvery.D()).Unix())
+}
+
+// stillHolds 人还在服务器、还拿着这个组。
+func stillHolds(mem *discordgo.Member, roleID string) bool {
+	return mem != nil && slices.Contains(mem.Roles, roleID)
+}
+
 func errText(err error) string {
 	if err == nil {
 		return ""
@@ -212,7 +246,7 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// endGrant 收回一个组（到期、任期满、本人卸任）。先摘组再结束记录：摘组失败（不是「人不在了」）
+// endGrant 收回一个组（到期、本人卸任）。先摘组再结束记录：摘组失败（不是「人不在了」）
 // 就留着记录，下一轮再试。配套身份组只摘「不再由别的现任记录带着」的。
 // 返回给人看的结果。
 func endGrant(ctx context.Context, rt *core.Runtime, g store.RoleGrant, rule *config.RoleApply, kind noticeKind, reason, note string) string {
@@ -222,7 +256,7 @@ func endGrant(ctx context.Context, rt *core.Runtime, g store.RoleGrant, rule *co
 		rt.Log.Warn("到期 / 任期：查成员失败，下一轮再试", "user", g.UserID, "err", err)
 		return "查成员失败，稍后再试"
 	}
-	what := map[noticeKind]string{noticeExpire: "到期收回", noticeTermEnd: "任期满自动卸任", noticeResign: "本人卸任"}[kind]
+	what := map[noticeKind]string{noticeExpire: "到期收回", noticeResign: "本人卸任"}[kind]
 	opt := discordgo.WithAuditLogReason(auditReason(id, "系统自动", what))
 	var removed []string
 	if mem != nil && slices.Contains(mem.Roles, g.RoleID) {
@@ -290,8 +324,8 @@ func bundleToRemove(g store.RoleGrant, others []store.RoleGrant, has []string) [
 
 // onTermButton 私信里点了「留任」或「卸任」。
 func onTermButton(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, id string) {
-	keep := strings.HasPrefix(id, termKeep)
-	gid, err := strconv.ParseInt(strings.TrimPrefix(strings.TrimPrefix(id, termKeep), termQuit), 10, 64)
+	keep := strings.HasPrefix(id, TermKeepPrefix)
+	gid, err := strconv.ParseInt(strings.TrimPrefix(strings.TrimPrefix(id, TermKeepPrefix), TermQuitPrefix), 10, 64)
 	user := i.User
 	if i.Member != nil && i.Member.User != nil {
 		user = i.Member.User
@@ -316,9 +350,22 @@ func onTermButton(ctx context.Context, rt *core.Runtime, i *discordgo.Interactio
 		return
 	}
 	if keep {
+		now := time.Now()
+		if ok, err := rt.Store.RenewGrant(ctx, g.ID, now); err != nil {
+			rt.Log.Warn("记录留任失败", "grant", g.ID, "err", err)
+			respond(rt, i, "❌ 没记上，请过一会儿再点一次。", nil)
+			return
+		} else if !ok {
+			done("这个任期已经结束了，不用再选。")
+			return
+		}
 		_ = rt.Store.Log(ctx, "", user.ID, "term_keep", map[string]any{"grant": g.ID, "role_id": g.RoleID})
 		rt.Audit(g.GuildID, fmt.Sprintf("🗓️ **确认留任** · <@%s> · <@&%s>", g.UserID, g.RoleID))
-		done("✅ 已确认留任，感谢！")
+		var t *config.ApplyTerm
+		if r := ruleOf(rt, g.RoleID); r != nil {
+			t = r.Term
+		}
+		done(keepText(t, now))
 		return
 	}
 	if rt.Paused(ctx) {

@@ -392,14 +392,13 @@ func sectionFields(sec string, r *config.RoleApply) (string, []field) {
 			{ID: "no_punish_days", Label: "最近几天没有禁言或警告", Value: intText(r.NoPunishDays)},
 		}
 	case "time":
-		var ask, max string
+		var ask string
 		if r.Term != nil {
-			ask, max = durText(r.Term.AskEvery), durText(r.Term.Max)
+			ask = durText(r.Term.AskEvery)
 		}
 		return "时间限制（和任期只能二选一）", []field{
 			{ID: "expire_after", Label: "发放后多久自动收回，如 7d", Value: durText(r.ExpireAfter)},
 			{ID: "ask_every", Label: "任期：每隔多久问留任，如 30d", Value: ask},
-			{ID: "term_max", Label: "任期：最长多久自动卸任，如 60d", Value: max},
 		}
 	case "work":
 		var n, age, src string
@@ -621,10 +620,10 @@ func applySection(sec string, rule *config.RoleApply, v map[string]string, alias
 		r.JoinDays, r.AccountDays, r.NoPunishDays = num("join_days", "入服天数"), num("account_days", "账号天数"), num("no_punish_days", "无处罚天数")
 	case "time":
 		r.ExpireAfter = dur("expire_after", "到期时间")
-		ask, max := dur("ask_every", "问留任间隔"), dur("term_max", "最长任期")
+		ask := dur("ask_every", "问留任间隔")
 		r.Term = nil
-		if ask > 0 || max > 0 {
-			r.Term = &config.ApplyTerm{AskEvery: ask, Max: max}
+		if ask > 0 {
+			r.Term = &config.ApplyTerm{AskEvery: ask}
 		}
 	case "work":
 		n := num("reactions", "反应数")
@@ -746,7 +745,7 @@ func ruleFields(r *config.RoleApply) [][2]string {
 	}
 	term := "无"
 	if t := r.Term; t != nil {
-		term = fmt.Sprintf("每 %s 问留任，最长 %s", durOrNone(t.AskEvery), durOrNone(t.Max))
+		term = fmt.Sprintf("每 %s 问留任", durOrNone(t.AskEvery))
 	}
 	work := "无"
 	if c := r.Creator; c != nil {

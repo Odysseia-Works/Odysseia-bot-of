@@ -219,7 +219,7 @@ self_moderation:
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := configText(cfg, day)
+	s := configText(cfg, settingsFromConfig(cfg), day)
 	for _, want := range []string{"<@&100000000000000003>", "<#100000000000000002>", "删除 5 分钟", "1天", "删除 5 个⚠️", "严肃禁言 15 个🚫"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("配置说明里没有 %q：\n%s", want, s)

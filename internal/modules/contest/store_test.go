@@ -196,7 +196,7 @@ func TestImportTPB(t *testing.T) {
 	}
 }
 
-// 书单接口：请求头、路径、内容照 TPB forumApiService。
+// 书单接口：请求头、路径、内容与 TPB 的 forumApiService 相同。
 func TestForumClient(t *testing.T) {
 	ctx := context.Background()
 	var mu sync.Mutex

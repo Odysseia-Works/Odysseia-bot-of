@@ -17,16 +17,55 @@ import (
 	"github.com/bwmarrin/discordgo"
 )
 
-// 候选池有两个来源（和旧 bot 一样）：
+// 候选池有两个来源：
 //  1. 候选池 API（首选）：GET {base}/v1/continuous/approved?guild_id=&config_id=&field_name=&limit=，Bearer Token。
 //  2. 回退：在旧募选 bot 发名单的频道里运行导入，解析最近 50 条消息里最新的一份名单 embed。
 
-// 环境变量（和旧 bot 的 .env 同名）。Token 只从环境变量读。
+// 环境变量。Token 只从环境变量读。
 const (
 	envAPIToken = "ELECTION_APPROVED_API_TOKEN"
 	envAPIBase  = "ELECTION_APPROVED_API_BASE"
 	envAPIGuild = "ELECTION_APPROVED_API_GUILD_ID"
+	// envAPIHosts 面板里「API 基址」允许填的主机（逗号分隔，完全匹配）。不填时只允许和 ELECTION_APPROVED_API_BASE 同一主机。
+	envAPIHosts = "ELECTION_APPROVED_API_HOSTS"
 )
+
+// checkPanelAPIBase 防 SSRF：面板（Discord 里有配置权限的人就能改）填的基址只能指向运维在环境变量里认可的主机，
+// 否则改成 127.0.0.1、内网、云元数据地址或自己的服务器，bot 会带着候选池 Token 去请求并回显结果。
+// 规则：和环境变量里的基址完全一样直接放行；否则必须 https、不带账号密码、不指定端口（或 443），主机完全等于
+// 环境变量基址的主机或 ELECTION_APPROVED_API_HOSTS 里的某一个。
+func checkPanelAPIBase(raw string) error {
+	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
+	if raw == "" {
+		return nil
+	}
+	envBase := strings.TrimRight(strings.TrimSpace(os.Getenv(envAPIBase)), "/")
+	if envBase != "" && raw == envBase {
+		return nil
+	}
+	bad := errors.New("API 基址只能填 https://，且主机要在运维认可的名单里（环境变量 " + envAPIBase + " 的主机或 " + envAPIHosts + "）")
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" || (u.Port() != "" && u.Port() != "443") {
+		return bad
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "" {
+		return bad
+	}
+	allowed := map[string]bool{}
+	if eu, err := url.Parse(envBase); err == nil && eu.Hostname() != "" {
+		allowed[strings.TrimSuffix(strings.ToLower(eu.Hostname()), ".")] = true
+	}
+	for _, h := range strings.Split(os.Getenv(envAPIHosts), ",") {
+		if h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), "."); h != "" {
+			allowed[h] = true
+		}
+	}
+	if !allowed[host] {
+		return bad
+	}
+	return nil
+}
 
 const apiTimeout = 15 * time.Second
 
@@ -42,13 +81,16 @@ type apiConfig struct {
 	Limit     int
 }
 
-// resolveAPI 取值顺序：配置面板 > 环境变量 > 兜底（和旧 bot 的 poolSync.ts 一样）。configOverride 非 nil 时覆盖默认 config_id。
+// resolveAPI 取值顺序：配置面板 > 环境变量 > 兜底。configOverride 非 nil 时覆盖默认 config_id。
 func resolveAPI(s Settings, guildID string, configOverride *string) (apiConfig, string) {
 	tok := apiToken()
 	if tok == "" {
 		return apiConfig{}, "未配置候选池 API Token（环境变量 " + envAPIToken + "）。"
 	}
 	base := strings.TrimSpace(s.APIBaseURL)
+	if err := checkPanelAPIBase(base); err != nil {
+		return apiConfig{}, "配置面板里的" + err.Error() + "。"
+	}
 	if base == "" {
 		base = strings.TrimSpace(os.Getenv(envAPIBase))
 	}
@@ -122,7 +164,8 @@ func fetchApproved(ctx context.Context, client *http.Client, cfg apiConfig) ([]P
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("请求失败（网络/超时？）：%v", err)
+		// 不回显底层错误（会带出目标地址、connection refused 等，可被当成端口扫描）
+		return nil, errors.New("请求失败（网络/超时？）")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
@@ -133,7 +176,7 @@ func fetchApproved(ctx context.Context, client *http.Client, cfg apiConfig) ([]P
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return nil, fmt.Errorf("读接口返回失败：%v", err)
+		return nil, errors.New("读接口返回失败")
 	}
 	return parseApproved(body)
 }
@@ -152,7 +195,7 @@ func parseApproved(body []byte) ([]PoolEntry, error) {
 		if why == "" {
 			why = "未知错误"
 		}
-		return nil, fmt.Errorf("接口返回 ok=false：%s", why)
+		return nil, fmt.Errorf("接口返回 ok=false：%s", cut(why, 200))
 	}
 	var out []PoolEntry
 	seen := map[string]bool{}

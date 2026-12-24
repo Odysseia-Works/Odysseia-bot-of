@@ -483,8 +483,8 @@ func (configHandler) Request(ctx context.Context, rt *core.Runtime, a *core.Acti
 	if _, _, err := ParseWeights(fmtWeight(after.WeightPublic), fmtWeight(after.WeightAdmin)); err != nil {
 		return req, err
 	}
-	if u := after.APIBaseURL; u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
-		return req, errors.New("API 基址要 http(s):// 开头")
+	if err := checkPanelAPIBase(after.APIBaseURL); err != nil {
+		return req, err
 	}
 	return req, nil
 }

@@ -29,7 +29,7 @@ touch "$f"
 tmp="$(mktemp)"
 grep -v '^DISCORD_TOKEN=' "$f" > "$tmp" || true
 if systemctl cat "$unit" 2>/dev/null | grep -q '^LoadCredential=discord_token:'; then
-  # 已装新单元：token 写进凭据文件，并从环境变量文件里去掉（体检 L4）
+  # 已装新单元：token 写进凭据文件，并从环境变量文件里去掉
   ( umask 077; printf '%s\n' "$s" > "$cred.new" ) && chown root:root "$cred.new" && mv "$cred.new" "$cred"
 else
   # 还是旧单元：照旧写进环境变量文件

@@ -254,6 +254,36 @@ func (m *Module) runAuto(tctx context.Context, stop context.CancelFunc, rt *core
 }
 
 // rebuildAndClear 重建缓存并清理（同 auto_clear.py 的 rebuild_and_clear）。已经在清理就返回 false。
+// rebuildCooldown 同一个子区两次手动重建至少隔多久。
+const rebuildCooldown = 6 * time.Hour
+
+var (
+	rebuildMu   sync.Mutex
+	rebuildLast = map[string]time.Time{}
+)
+
+// rebuildWait 这个子区还要等多久才能再手动重建（0＝现在就能）。
+func (m *Module) rebuildWait(id string) time.Duration {
+	rebuildMu.Lock()
+	defer rebuildMu.Unlock()
+	now := time.Now()
+	for k, at := range rebuildLast {
+		if now.Sub(at) >= rebuildCooldown {
+			delete(rebuildLast, k)
+		}
+	}
+	if at, ok := rebuildLast[id]; ok {
+		return rebuildCooldown - now.Sub(at)
+	}
+	return 0
+}
+
+func (m *Module) rebuildMark(id string) {
+	rebuildMu.Lock()
+	rebuildLast[id] = time.Now()
+	rebuildMu.Unlock()
+}
+
 func (m *Module) rebuildAndClear(rt *core.Runtime, ch *discordgo.Channel, limit int) bool {
 	t, ok := m.mgr.begin(ch.ID, ch.Name, false)
 	if !ok {
@@ -526,7 +556,13 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 			rt.ReplyEphemeral(i, "❌ "+msgPaused)
 			return true
 		}
+		// 重建要重拉最多 5 万条历史（500 次请求），每个子区隔一段时间才能再跑（免得帖主连着跑，占住归档 bot 的请求额度）
+		if left := m.rebuildWait(ch.ID); left > 0 {
+			rt.ReplyEphemeral(i, fmt.Sprintf("❌ 这个子区刚重建过，约 %d 分钟后才能再重建。平时用「清理」就够了。", int(left.Minutes())+1))
+			return true
+		}
 		if m.rebuildAndClear(rt, ch, limit) {
+			m.rebuildMark(ch.ID)
 			rt.ReplyEphemeral(i, fmt.Sprintf("✅ 已开始重建缓存并清理子区（统计最近 %d 条消息）\n进度可在自动清理日志频道查看", limit))
 		} else {
 			rt.ReplyEphemeral(i, "⚠️ 该子区已有清理任务正在执行，请先中断后再试")

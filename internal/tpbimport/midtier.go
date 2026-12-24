@@ -82,8 +82,8 @@ func parseDiscipline(rolesRaw, limitsRaw string) (store.MidTier, error) {
 			m.MaxWarnS = *lim.MaxWarnMs / 1000
 		}
 	}
-	if m.MaxTimeoutS > int64(28*24*3600) {
-		m.MaxTimeoutS = 28 * 24 * 3600 // Discord 上限
+	if m.MaxTimeoutS > int64(config.MaxMidTimeout/time.Second) {
+		m.MaxTimeoutS = int64(config.MaxMidTimeout / time.Second) // 中层禁言上限最多 365 天
 	}
 	return m, nil
 }

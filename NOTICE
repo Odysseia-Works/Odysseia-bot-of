@@ -7,6 +7,9 @@ Required Notice: Copyright 2026 Odysseia-Works contributors (https://github.com/
 - The Parliament Bot（ESSEX-CV9/The-Parliament-Bot）
 - ManageBot（ESSEX-CV9/ManageBot）
 - Odysseia-Main（starowo/Odysseia-Main）
+- OdysseiaTicketBot（Creeper-of-Fire/OdysseiaTicketBot，MIT）：工单模块（internal/modules/ticket）的行为、界面文案和
+  工单编号的记法（归档频道里的「[投诉计数]已发布N」）参考它的投诉模块，代码为本项目重写；
+  沿用的界面文案按 MIT 许可使用：Copyright (c) 2026 Creeper_Of_Fire，许可全文见 https://opensource.org/license/mit
 
 第三方数据：
 - internal/modules/titleguard/wordseg/data：中文分词词典和 HMM 模型（来自 jieba，MIT），许可见同目录 LICENSE；wordseg 的部分测试用例也取自 jieba 自带测试。

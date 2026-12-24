@@ -59,16 +59,21 @@ func (rt *Runtime) evaluate(ctx context.Context, h Handler, a *Action, actor pol
 	return d, nil
 }
 
+// ExtraWidePurge 冲水操作 Extra 里的键：范围大（很多频道、选了类别、往前删很久），和全服一样要别的管理同意。
+const ExtraWidePurge = "wide"
+
 // escalateKey 这个操作是不是删了恢复不了的特殊情形（见 config.Approval.Escalate）。
+// 哪个动作对哪种情形看 config.EscalateActions（启动时提醒漏写也用同一张表），这里只判断这一次算不算。
 func escalateKey(a *Action) string {
-	switch a.Kind {
-	case "ban", "ban_batch", "ban_request":
+	key := config.EscalateActions[a.Kind]
+	switch key {
+	case "ban_delete_messages", "kick_delete_messages":
 		if d := a.Extra["delete_days"]; d != "" && d != "0" {
-			return "ban_delete_messages"
+			return key
 		}
-	case "purge":
-		if a.Extra["all_guild"] == "1" {
-			return "purge_all_guild"
+	case "purge_all_guild":
+		if a.Extra["all_guild"] == "1" || a.Extra[ExtraWidePurge] == "1" {
+			return key
 		}
 	}
 	return ""
@@ -410,7 +415,7 @@ func (rt *Runtime) onApprove(ctx context.Context, i *discordgo.InteractionCreate
 			return
 		}
 		approvers = got
-		// 执行前重查前面每一位批准人（体检 L5）：可能已经卸任。没资格的那一票作废，人数不够就继续等。
+		// 执行前重查前面每一位批准人：可能已经卸任。没资格的那一票作废，人数不够就继续等。
 		var stale []string
 		for _, u := range got {
 			if u == m.User.ID {

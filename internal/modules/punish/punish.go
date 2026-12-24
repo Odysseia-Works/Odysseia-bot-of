@@ -6,6 +6,7 @@ package punish
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,8 +20,20 @@ import (
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/store"
 )
 
-// Discord 超时禁言最长 28 天。
-const maxTimeout = 28 * 24 * time.Hour
+// 禁言的两个上限：处罚时长最长 365 天（记录里存完整到期时间）；Discord 单次超时最长 28 天，
+// 更长的禁言先超时到 28 天，到期前由 renew.go 自动续，直到处罚结束。
+const (
+	maxMute        = config.MaxMute
+	discordTimeout = config.DiscordTimeoutMax
+)
+
+// dcTimeoutUntil Discord 上这次超时设到什么时候：min(处罚到期, now+28 天)。
+func dcTimeoutUntil(end, now time.Time) time.Time {
+	if c := now.Add(discordTimeout); end.After(c) {
+		return c
+	}
+	return end
+}
 
 type Module struct{ core.Base }
 
@@ -42,7 +55,7 @@ func init() {
 		KindMidTimeout, KindMidWarn, KindMidUntimeout, KindAffPunish, "fourword_punish"} {
 		core.CardKinds[k] = true
 	}
-	// 这些没有留档卡片，成功时的文字记录留在处罚留痕区（其余日志都去 BOT监控室）
+	// 这些没有留档卡片，成功时的文字记录留在处罚留痕区（其余日志都去日志频道）
 	for _, k := range []string{KindBanBatch, KindAffBackfill, fourword.KindRestore} {
 		core.PunishTextKinds[k] = true
 	}
@@ -54,9 +67,10 @@ func init() {
 // 禁言、解除禁言、警告、封禁、申请封禁、解封、踢出在「种类」下拉里；记录是「种类」里的「查记录」，
 // 撤销在查记录列出的每条记录后面（以及面板底部的「按编号撤销」）。
 
-// /处罚 已并进 /管理 处罚，这里只剩右键菜单。
+// /处罚 已并进 /管理 处罚，这里只剩右键菜单、/查记录、/解封 和答疑组专用的 /答疑组禁言、/答疑组永封（见 qa.go）。
 func (m *Module) Commands() []*discordgo.ApplicationCommand {
-	return append(panelCommands(), recordsCommand())
+	// /答疑组永封 暂不注册。代码、能力表 qa_ban 都留着，恢复时把 qaBanCommand() 加回来。
+	return append(panelCommands(), recordsCommand(), unbanCommand(), qaCommand() /*, qaBanCommand() */)
 }
 
 // OpenPunishPanel 打开处罚面板（/管理 处罚 用）。target 可空。
@@ -88,8 +102,18 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 	if data.CommandType != discordgo.ChatApplicationCommand {
 		return handlePanelCommand(ctx, rt, i)
 	}
-	if data.Name == cmdRecords {
+	switch data.Name {
+	case cmdRecords:
 		handleRecordsCommand(ctx, rt, i)
+		return true
+	case cmdUnban:
+		handleUnbanCommand(ctx, rt, i)
+		return true
+	case cmdQAMute:
+		handleQACommand(ctx, rt, i)
+		return true
+	case cmdQABan:
+		handleQABanCommand(ctx, rt, i)
 		return true
 	}
 	return false
@@ -120,6 +144,9 @@ func (memberAction) Request(ctx context.Context, rt *core.Runtime, a *core.Actio
 
 func (memberAction) Describe(rt *core.Runtime, a *core.Action) []string {
 	lines := []string{fmt.Sprintf("对象：%s", mentions(a.Targets))}
+	if p := a.Extra[extraPreset]; p != "" {
+		lines = append(lines, "违规类型："+p)
+	}
 	switch a.Kind {
 	case "timeout":
 		l := "处罚：禁言 " + config.HumanDuration(a.Duration)
@@ -137,6 +164,11 @@ func (memberAction) Describe(rt *core.Runtime, a *core.Action) []string {
 		if quietOf(a) {
 			lines = append(lines, "公示：不公示（公示区和频道里都不发，只进处罚留痕区和记录）")
 		}
+	case "kick":
+		lines = append(lines, "处罚：踢出（不封禁，对方可以重新加入）")
+		if d := a.Extra["delete_days"]; d != "" && d != "0" {
+			lines = append(lines, "同时删除最近 "+d+" 天的消息（先封禁再马上解封，不留封禁）")
+		}
 	default:
 		lines = append(lines, "操作："+config.ActionLabel(a.Kind))
 	}
@@ -151,6 +183,19 @@ func (memberAction) Describe(rt *core.Runtime, a *core.Action) []string {
 	}
 	if syncs(rt, a.Kind) && len(rt.OtherGuilds(a.GuildID)) > 0 {
 		lines = append(lines, "会同步到其他服务器")
+	}
+	if (a.Kind == "timeout" || a.Kind == "warn") && rt.S != nil {
+		// 确认卡上就提醒对方已在处罚中（Describe 没有 ctx，单独限时查）
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		for _, t := range a.Targets {
+			if note := priorNote(lookupPrior(ctx, rt, a.GuildID, t, time.Now()), a.Kind, attachedWarn(a) > 0); note != "" {
+				if len(a.Targets) > 1 {
+					note = "<@" + t + "> " + note
+				}
+				lines = append(lines, note)
+			}
+		}
 	}
 	return lines
 }
@@ -204,8 +249,11 @@ func applyAll(ctx context.Context, rt *core.Runtime, a *core.Action, uid string)
 // record 写一条处罚记录，失败只记日志。
 func record(ctx context.Context, rt *core.Runtime, a *core.Action, uid, kind string, d time.Duration) int64 {
 	p := store.Punishment{ActionID: a.ID, GuildID: a.GuildID, UserID: uid, Kind: kind, Reason: a.Reason, Ref: a.Ref, ActorID: a.ActorID}
-	if byMid(a) {
+	switch {
+	case byMid(a):
 		p.Source = midSource // 查记录时显示〔中层〕
+	case byQA(a):
+		p.Source = qaSource // 查记录时显示〔答疑组〕
 	}
 	p.Quiet = quietOf(a)
 	if d > 0 {
@@ -220,20 +268,32 @@ func record(ctx context.Context, rt *core.Runtime, a *core.Action, uid, kind str
 
 func (memberAction) Execute(ctx context.Context, rt *core.Runtime, a *core.Action) (string, error) {
 	uid := a.Targets[0]
+	// 执行前先看对方是不是已经在禁言/警告中，回执里写明这次不叠加
+	prior := priorNote(lookupPrior(ctx, rt, a.GuildID, uid, time.Now()), a.Kind, attachedWarn(a) > 0)
 	okGuilds, failed, err := applyAll(ctx, rt, a, uid)
 	if err != nil {
 		return "", err
 	}
 
 	n := Announcement{Kind: a.Kind, UserID: uid, ActorID: a.ActorID, ApproverID: a.Extra["approver"],
-		Reason: a.Reason, Ref: a.Ref, Duration: a.Duration, Scope: guildNames(rt, okGuilds), ByMid: byMid(a), Quiet: quietOf(a)}
+		Reason: a.Reason, Ref: a.Ref, Duration: a.Duration, Scope: guildNames(rt, okGuilds), ByMid: byMid(a), ByQA: byQA(a), Quiet: quietOf(a)}
+	n.Image = loadImage(ctx, rt, a)
+	// 「踢出并删消息」的解封没成功：处罚照常留痕，记录、留痕卡、回执、日志频道都写明对方还封着
+	stillBanned := a.Kind == "kick" && a.Extra[extraUnbanFailed] != ""
 	switch a.Kind {
 	case "timeout", "warn", "ban", "ban_request", "kick":
 		kind := a.Kind
 		if kind == "ban_request" {
 			kind = "ban"
 		}
-		n.PunishmentID = record(ctx, rt, a, uid, kind, a.Duration)
+		ra := a
+		if stillBanned {
+			cp := *a
+			cp.Reason = strings.TrimSpace(a.Reason + " " + stillBannedRecordNote)
+			ra = &cp
+			n.Detail = stillBannedNote
+		}
+		n.PunishmentID = record(ctx, rt, ra, uid, kind, a.Duration)
 	case "untimeout":
 		n.OrigKind, n.OrigID = "timeout", liftLatest(ctx, rt, uid, "timeout")
 	case "unban":
@@ -277,9 +337,23 @@ func (memberAction) Execute(ctx context.Context, rt *core.Runtime, a *core.Actio
 	if len(okGuilds) > 1 {
 		res += fmt.Sprintf("，已同步到 %d 个服务器", len(okGuilds))
 	}
+	if t, _ := strconv.ParseInt(a.Extra[extraKeptUntil], 10, 64); a.Kind == "timeout" && t > 0 {
+		res += fmt.Sprintf("（对方原来的禁言更长，保留到 <t:%d:f>，没有缩短）", t)
+	}
+	if a.Extra[extraRebanned] != "" {
+		res += "（对方原本已封禁，Discord 对已封禁的人不会删消息，所以先解封再带删消息重封了一次）"
+	}
 	res += warnNote
+	if prior != "" {
+		res += "\n" + prior
+	}
 	if len(failed) > 0 {
 		res += "；同步失败：" + strings.Join(failed, "；")
+	}
+	if stillBanned {
+		res += "；" + stillBannedNote
+		// 留痕卡不进 日志频道，这里单独发一行，和原来执行失败时的提示一样看得到
+		rt.AuditResult(a, a.Extra["approver"], stillBannedNote+"\nDiscord 返回："+a.Extra[extraUnbanFailed])
 	}
 	return res, nil
 }
@@ -288,7 +362,18 @@ func applyOne(ctx context.Context, rt *core.Runtime, a *core.Action, gid, uid st
 	c := discordgo.WithContext(ctx)
 	switch a.Kind {
 	case "timeout":
-		until := time.Now().Add(a.Duration)
+		now := time.Now()
+		end := now.Add(a.Duration)
+		// 对方已经有更长的禁言时不覆盖：DC 的禁言只有一个结束时间，直接设会把长的顶成短的。
+		if m, err := rt.Member(ctx, gid, uid); err == nil && m != nil && m.CommunicationDisabledUntil != nil && m.CommunicationDisabledUntil.After(end) {
+			if a.Extra == nil {
+				a.Extra = map[string]string{}
+			}
+			a.Extra[extraKeptUntil] = strconv.FormatInt(m.CommunicationDisabledUntil.Unix(), 10)
+			return nil
+		}
+		// 超过 28 天的只超时到 now+28 天，处罚记录存完整到期时间，到期前由 renew.go 续
+		until := dcTimeoutUntil(end, now)
 		return rt.S.GuildMemberTimeout(gid, uid, &until, c, opt)
 	case "untimeout":
 		return rt.S.GuildMemberTimeout(gid, uid, nil, c, opt)
@@ -300,13 +385,91 @@ func applyOne(ctx context.Context, rt *core.Runtime, a *core.Action, gid, uid st
 		return rt.S.GuildMemberRoleAdd(gid, uid, g.Roles["warned"], c, opt)
 	case "ban", "ban_request":
 		days, _ := strconv.Atoi(a.Extra["delete_days"])
-		return rt.S.GuildBanCreateWithReason(gid, uid, a.Reason, days, c, opt)
+		if days > 0 {
+			return banDeletingMessages(ctx, rt, a, gid, uid, days, opt)
+		}
+		return banCreate(rt, gid, uid, days, c, opt)
 	case "unban":
 		return rt.S.GuildBanDelete(gid, uid, c, opt)
 	case "kick":
-		return rt.S.GuildMemberDeleteWithReason(gid, uid, a.Reason, c, opt)
+		days, _ := strconv.Atoi(a.Extra["delete_days"])
+		if days <= 0 {
+			return rt.S.GuildMemberDeleteWithReason(gid, uid, a.Reason, c, opt)
+		}
+		// Discord 的踢出不能删消息：封禁（带删消息）后马上解封，效果是移出服务器并清掉最近的消息。
+		delete(a.Extra, extraUnbanFailed)
+		if err := banCreate(rt, gid, uid, days, c, opt); err != nil {
+			return err
+		}
+		err := rt.S.GuildBanDelete(gid, uid, c, opt)
+		if err != nil {
+			// 解封没成功先等一下再试一次（多半是 Discord 一时出错）
+			select {
+			case <-ctx.Done():
+			case <-time.After(unbanRetryWait):
+				err = rt.S.GuildBanDelete(gid, uid, c, opt)
+			}
+		}
+		if err != nil {
+			// 还是不行：人已经移出、消息已经删了，这次处罚算做了，不能当成整体失败（否则没有记录、没有留痕卡）。
+			// 记下来，由 Execute 照常写记录、发留痕卡，并在记录、卡片、回执、日志频道里写明对方还封着。
+			if a.Extra == nil {
+				a.Extra = map[string]string{}
+			}
+			a.Extra[extraUnbanFailed] = core.ExplainError(err)
+		}
+		return nil
 	}
 	return fmt.Errorf("不认识的处罚 %s", a.Kind)
+}
+
+// banCreate 封禁，days>0 时顺便删最近 days 天的消息。
+// 不用 discordgo 的 GuildBanCreateWithReason：它把天数放在已废弃的查询参数 delete_message_days 里，
+// 这里按现行接口放进请求体 delete_message_seconds（和批量封禁一样）。理由走 opt 里的审计日志头。
+func banCreate(rt *core.Runtime, gid, uid string, days int, opts ...discordgo.RequestOption) error {
+	var body any
+	if days > 0 {
+		if days > 7 {
+			days = 7
+		}
+		body = map[string]any{"delete_message_seconds": days * 86400}
+	}
+	_, err := rt.S.RequestWithBucketID("PUT", discordgo.EndpointGuildBan(gid, uid), body, discordgo.EndpointGuildBan(gid, ""), opts...)
+	return err
+}
+
+// banDeletingMessages 封禁并删最近 days 天的消息。
+// 对方已被封禁时，Discord 再封一次什么都不做，也不会删消息，所以先解封、再带删消息重封。
+// 重封失败会再试，最后还不行就不带删消息封回去，保证人不会因此被放出来。
+func banDeletingMessages(ctx context.Context, rt *core.Runtime, a *core.Action, gid, uid string, days int, opt discordgo.RequestOption) error {
+	c := discordgo.WithContext(ctx)
+	if _, err := rt.S.GuildBan(gid, uid, c); err != nil {
+		// 查不到封禁（10026 Unknown Ban）是平常情况；别的错误也照常封，最多就是旧问题
+		return banCreate(rt, gid, uid, days, c, opt)
+	}
+	if err := rt.S.GuildBanDelete(gid, uid, c, opt); err != nil {
+		return fmt.Errorf("对方已经封着，要先解封才能删消息，但解封没成功：%w", err)
+	}
+	err := banCreate(rt, gid, uid, days, c, opt)
+	if err != nil {
+		select {
+		case <-ctx.Done():
+		case <-time.After(unbanRetryWait):
+		}
+		err = banCreate(rt, gid, uid, days, discordgo.WithContext(context.WithoutCancel(ctx)), opt)
+	}
+	if err != nil {
+		// 删消息的封禁一直不成：至少不带删消息封回去（不跟 ctx，免得超时把人放走）
+		if err2 := banCreate(rt, gid, uid, 0, discordgo.WithContext(context.WithoutCancel(ctx)), opt); err2 != nil {
+			return fmt.Errorf("先解封再重封时重封失败，对方现在没被封，请马上手动封禁：%w", err2)
+		}
+		return fmt.Errorf("对方原本已封禁；带删消息重封失败，已按原样封回，消息没删：%w", err)
+	}
+	if a.Extra == nil {
+		a.Extra = map[string]string{}
+	}
+	a.Extra[extraRebanned] = "1"
+	return nil
 }
 
 // liftLatest 把这个人还有效的某种处罚都标成已解除，返回最近那条的编号（没有返回 0）。
@@ -378,6 +541,61 @@ func (revokeAction) load(ctx context.Context, rt *core.Runtime, a *core.Action) 
 	return p, nil
 }
 
+// 一起撤销：同一次处罚写下的禁言和附加警告一次撤掉，只发一次公示。
+// 发起时 Extra[extraTogether]="1"；Request 时查出另一条，编号写进 Extra[extraAlso]（逗号分隔），执行时照这个撤。
+const (
+	extraTogether = "together"
+	extraAlso     = "also"
+)
+
+// revokePair 和 p 同一次处罚写下的、还没撤销的另一半：禁言配附加警告、警告配禁言（同一个操作编号、同一个人）。
+// aff 处罚本来就整组一起撤（affGroup），导入的历史记录不处理，这两种返回 nil。
+func revokePair(ctx context.Context, rt *core.Runtime, p *store.Punishment) []*store.Punishment {
+	if p == nil || p.ActionID == "" || store.IsHistorySource(p.Source) || !p.RevokedAt.IsZero() || (p.Kind != "timeout" && p.Kind != "warn") {
+		return nil
+	}
+	list, err := rt.Store.PunishmentsByAction(ctx, p.ActionID)
+	if err != nil {
+		rt.Log.Warn("查同一操作的处罚记录失败", "err", err)
+		return nil
+	}
+	var out []*store.Punishment
+	for _, q := range list {
+		if q.Kind == kindAffMark {
+			return nil
+		}
+		if q.ID != p.ID && q.UserID == p.UserID && q.RevokedAt.IsZero() && !store.IsHistorySource(q.Source) &&
+			(q.Kind == "timeout" || q.Kind == "warn") && q.Kind != p.Kind {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// alsoIDs 读出 Extra[extraAlso] 里一起撤的编号。
+func alsoIDs(a *core.Action) []int64 {
+	var out []int64
+	for _, f := range strings.Split(a.Extra[extraAlso], ",") {
+		if n, err := strconv.ParseInt(strings.TrimSpace(f), 10, 64); err == nil && n > 0 {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// loadAlso 读出一起撤的那几条，只认和主记录同一次处罚、同一个人、还没撤销的。
+func loadAlso(ctx context.Context, rt *core.Runtime, a *core.Action, p *store.Punishment) []*store.Punishment {
+	var out []*store.Punishment
+	for _, id := range alsoIDs(a) {
+		q, err := rt.Store.GetPunishment(ctx, id)
+		if err != nil || q == nil || q.ID == p.ID || q.ActionID != p.ActionID || q.UserID != p.UserID || !q.RevokedAt.IsZero() {
+			continue
+		}
+		out = append(out, q)
+	}
+	return out
+}
+
 func (r revokeAction) Request(ctx context.Context, rt *core.Runtime, a *core.Action, actor policy.Subject) (policy.Request, error) {
 	p, err := r.load(ctx, rt, a)
 	if err != nil {
@@ -385,6 +603,19 @@ func (r revokeAction) Request(ctx context.Context, rt *core.Runtime, a *core.Act
 	}
 	if !p.RevokedAt.IsZero() {
 		return policy.Request{}, fmt.Errorf("这条处罚已经撤销过了")
+	}
+	records := []*store.Punishment{p}
+	if a.Extra[extraTogether] == "1" {
+		pair := revokePair(ctx, rt, p)
+		if len(pair) == 0 {
+			return policy.Request{}, fmt.Errorf("处罚 %d 没有还没撤销的同一次禁言或警告，请用「撤销」单独撤这一条", p.ID)
+		}
+		ids := make([]string, len(pair))
+		for i, q := range pair {
+			ids[i] = strconv.FormatInt(q.ID, 10)
+		}
+		a.Extra[extraAlso] = strings.Join(ids, ",")
+		records = append(records, pair...)
 	}
 	a.Targets = []string{p.UserID}
 	chain, _, err := rt.ChannelChain(ctx, a.ChannelID)
@@ -398,8 +629,14 @@ func (r revokeAction) Request(ctx context.Context, rt *core.Runtime, a *core.Act
 	}
 	req.Targets = []policy.Subject{t}
 	// 不是原处罚人本人时，必须比原处罚人职务高：把原处罚人也当成对象做排位检查。
-	if p.ActorID != actor.UserID {
-		orig, err := rt.Subject(ctx, a.GuildID, p.ActorID)
+	// 一起撤销时每一条都这样查，两条都有权限撤才能一起撤。
+	seen := map[string]bool{}
+	for _, q := range records {
+		if q.ActorID == actor.UserID || seen[q.ActorID] {
+			continue
+		}
+		seen[q.ActorID] = true
+		orig, err := rt.Subject(ctx, a.GuildID, q.ActorID)
 		if err != nil {
 			return req, err
 		}
@@ -414,6 +651,9 @@ func (r revokeAction) Describe(rt *core.Runtime, a *core.Action) []string {
 		lines = append(lines,
 			fmt.Sprintf("原处罚：%s <@%s>，执行人 <@%s>，%s", verb(p.Kind), p.UserID, p.ActorID, p.CreatedAt.In(jst).Format("2006-01-02 15:04")),
 			"原理由："+p.Reason)
+		for _, q := range loadAlso(context.Background(), rt, a, p) {
+			lines = append(lines, fmt.Sprintf("一起撤销：处罚编号 %d（同一次处罚的%s，执行人 <@%s>）", q.ID, verb(q.Kind), q.ActorID))
+		}
 	}
 	lines = append(lines, "撤销理由："+a.Reason)
 	return lines
@@ -424,10 +664,24 @@ func (r revokeAction) Execute(ctx context.Context, rt *core.Runtime, a *core.Act
 	if err != nil {
 		return "", err
 	}
+	// 一起撤销的另一半（同一次处罚的禁言 / 附加警告），先读出来，主记录撤了也还认
+	together := loadAlso(ctx, rt, a, p)
 	if err := rt.Store.RevokePunishment(ctx, p.ID, a.ActorID, a.Reason); err != nil {
 		return "", fmt.Errorf("这条处罚已经撤销过了")
 	}
 	scope, notes := undoPunishment(ctx, rt, a, p)
+	revoked := []*store.Punishment{p}
+	// 一起撤销的那几条：照单独撤销一样解除效果，公示合成一条
+	for _, q := range together {
+		if err := rt.Store.RevokePunishment(ctx, q.ID, a.ActorID, a.Reason); err != nil {
+			notes = append(notes, fmt.Sprintf("处罚 %d 已经撤销过了", q.ID))
+			continue
+		}
+		s, n := undoPunishment(ctx, rt, a, q)
+		scope = mergeScope(scope, s)
+		notes = append(notes, n...)
+		revoked = append(revoked, q)
+	}
 	// aff 处罚：禁言、附加警告、记次是同一次处罚，撤其中一条就一起撤（次数减一）
 	var also []string
 	for _, q := range affGroup(ctx, rt, p) {
@@ -438,16 +692,21 @@ func (r revokeAction) Execute(ctx context.Context, rt *core.Runtime, a *core.Act
 		notes = append(notes, n...)
 		also = append(also, strconv.FormatInt(q.ID, 10))
 	}
-	e := PublicEmbed(Announcement{Kind: "revoke", UserID: p.UserID, ActorID: a.ActorID, ApproverID: a.Extra["approver"],
-		Reason: a.Reason, Scope: guildNames(rt, scope), OrigKind: p.Kind, OrigID: p.ID, AvatarURL: avatarURL(rt, p.UserID)})
-	if !p.Quiet { // 不公示的处罚，撤销也不公开发
-		rt.Announce(p.GuildID, "announce", e)
+	n := Announcement{Kind: "revoke", UserID: p.UserID, ActorID: a.ActorID, ApproverID: a.Extra["approver"],
+		Reason: a.Reason, Scope: guildNames(rt, scope), OrigKind: p.Kind, OrigID: p.ID, AvatarURL: avatarURL(rt, p.UserID)}
+	quiet := p.Quiet
+	for _, q := range revoked[1:] {
+		n.Also = append(n.Also, OrigRef{Kind: q.Kind, ID: q.ID})
+		quiet = quiet && q.Quiet
 	}
-	rt.Announce(p.GuildID, "log", LogEmbed(Announcement{Kind: "revoke", UserID: p.UserID, ActorID: a.ActorID, ApproverID: a.Extra["approver"],
-		Reason: a.Reason, Scope: guildNames(rt, scope), OrigKind: p.Kind, OrigID: p.ID, AvatarURL: avatarURL(rt, p.UserID),
-		ChannelID: a.ChannelID, ActionID: a.ID, Quiet: p.Quiet}))
-	rt.DM(p.UserID, fmt.Sprintf("**🔓 撤销处罚**\n您在 **%s** 的处罚（编号 %d，%s）已撤销。", guildDisplayName(rt, p.GuildID), p.ID, verb(p.Kind)))
-	res := fmt.Sprintf("已撤销处罚 %d", p.ID)
+	if !quiet { // 不公示的处罚，撤销也不公开发
+		rt.Announce(p.GuildID, "announce", PublicEmbed(n))
+	}
+	ln := n
+	ln.ChannelID, ln.ActionID, ln.Quiet = a.ChannelID, a.ID, quiet
+	rt.Announce(p.GuildID, "log", LogEmbed(ln))
+	rt.DM(p.UserID, revokeDM(guildDisplayName(rt, p.GuildID), revoked))
+	res := "已撤销处罚 " + revokedList(revoked)
 	if len(also) > 0 {
 		res += "（同一次 aff 处罚的 " + strings.Join(also, "、") + " 一起撤销了）"
 	}
@@ -455,6 +714,37 @@ func (r revokeAction) Execute(ctx context.Context, rt *core.Runtime, a *core.Act
 		res += "；部分服务器没撤成功：" + strings.Join(notes, "；")
 	}
 	return res, nil
+}
+
+// revokedList 「12（禁言）和 13（警告）」，只有一条时就是「12」。
+func revokedList(list []*store.Punishment) string {
+	if len(list) == 1 {
+		return strconv.FormatInt(list[0].ID, 10)
+	}
+	parts := make([]string, len(list))
+	for i, q := range list {
+		parts[i] = fmt.Sprintf("%d（%s）", q.ID, verb(q.Kind))
+	}
+	return strings.Join(parts, "和")
+}
+
+// revokeDM 撤销后私信对象的话，一起撤销的写在一条里。
+func revokeDM(guild string, list []*store.Punishment) string {
+	if len(list) == 1 {
+		p := list[0]
+		return fmt.Sprintf("**🔓 撤销处罚**\n您在 **%s** 的处罚（编号 %d，%s）已撤销。", guild, p.ID, verb(p.Kind))
+	}
+	return fmt.Sprintf("**🔓 撤销处罚**\n您在 **%s** 的处罚（编号 %s）已一起撤销。", guild, revokedList(list))
+}
+
+// mergeScope 合并两条处罚的撤销范围（去重，保持先后）。
+func mergeScope(a, b []string) []string {
+	for _, g := range b {
+		if !slices.Contains(a, g) {
+			a = append(a, g)
+		}
+	}
+	return a
 }
 
 // undoPunishment 在各服务器上解除一条处罚的效果（禁言解除、封禁解封、警告摘身份组；aff 记次没有效果要解除）。
@@ -472,11 +762,23 @@ func undoPunishment(ctx context.Context, rt *core.Runtime, a *core.Action, p *st
 		return []string{p.GuildID}, nil
 	}
 	undo.Targets = []string{p.UserID}
+	// 撤销一条禁言时，这个人还有别的没结束的禁言（比如超过 28 天、要续超时的长禁言）：DC 超时改成按那条，不整个取消，
+	// 不然 DC 上的超时没了，续期也不会再续（续期不跟「被取消的超时」抢）。
+	var keepUntil time.Time
+	if p.Kind == "timeout" {
+		now := time.Now()
+		if end := otherTimeoutEnd(ctx, rt, p, now); !end.IsZero() {
+			keepUntil = dcTimeoutUntil(end, now)
+		}
+	}
 	for _, gid := range guildsFor(rt, undo) {
 		var err error
-		if p.Kind == "warn" {
+		switch {
+		case p.Kind == "warn":
 			err = removeWarnRole(ctx, rt, gid, p)
-		} else {
+		case !keepUntil.IsZero():
+			err = rt.S.GuildMemberTimeout(gid, p.UserID, &keepUntil, discordgo.WithContext(ctx), auditReason(undo))
+		default:
 			err = applyOne(ctx, rt, undo, gid, p.UserID, auditReason(undo))
 		}
 		switch {
@@ -487,6 +789,22 @@ func undoPunishment(ctx context.Context, rt *core.Runtime, a *core.Action, p *st
 		}
 	}
 	return scope, notes
+}
+
+// otherTimeoutEnd 这个人除 p 以外还没结束的禁言记录里最晚的到期时间（没有返回零值），不算导入的历史记录。
+func otherTimeoutEnd(ctx context.Context, rt *core.Runtime, p *store.Punishment, now time.Time) time.Time {
+	var end time.Time
+	list, err := rt.Store.ListPunishments(ctx, p.UserID, 50)
+	if err != nil {
+		return end
+	}
+	for _, q := range list {
+		if q.ID != p.ID && q.Kind == "timeout" && q.RevokedAt.IsZero() && q.LiftedAt.IsZero() &&
+			!store.IsHistorySource(q.Source) && q.ExpiresAt.After(end) && q.ExpiresAt.After(now) {
+			end = q.ExpiresAt
+		}
+	}
+	return end
 }
 
 func removeWarnRole(ctx context.Context, rt *core.Runtime, gid string, p *store.Punishment) error {
@@ -583,20 +901,34 @@ func recordLine(p *store.Punishment, now time.Time, withTarget bool) string {
 	return b.String()
 }
 
-// ---- 警告到期自动摘身份组 ----
+// ---- 警告到期自动摘身份组、长禁言续超时 ----
 
+// Start 每 5 分钟摘到期警告的身份组；每小时续一次超过 28 天的长禁言（renew.go）；成员重新加入时补上长禁言的超时。
 func (m *Module) Start(ctx context.Context, rt *core.Runtime) {
+	removeAdd := core.On(rt, "punish:成员加入", func(_ *discordgo.Session, ev *discordgo.GuildMemberAdd) {
+		rt.Go("punish:成员加入", func() { onRejoin(ctx, rt, ev) })
+	})
+	defer removeAdd()
 	t := time.NewTicker(5 * time.Minute)
 	defer t.Stop()
+	r := time.NewTicker(renewEvery)
+	defer r.Stop()
+	expireWarnings(ctx, rt)
+	renewTimeouts(ctx, rt)
 	for {
-		expireWarnings(ctx, rt)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			expireWarnings(ctx, rt)
+		case <-r.C:
+			renewTimeouts(ctx, rt)
 		}
 	}
 }
+
+// warnLiftRetry 警告到期后摘身份组失败，最多重试多久。
+const warnLiftRetry = 24 * time.Hour
 
 func expireWarnings(ctx context.Context, rt *core.Runtime) {
 	list, err := rt.Store.DueWarnings(ctx, time.Now())
@@ -611,15 +943,44 @@ func expireWarnings(ctx context.Context, rt *core.Runtime) {
 				gids = append(gids, g.ID)
 			}
 		}
+		var failed error
 		for _, gid := range gids {
 			if err := removeWarnRole(ctx, rt, gid, p); err != nil && !core.IsNotFound(err) {
 				rt.Log.Warn("摘警告身份组失败", "punishment", p.ID, "guild", gid, "err", err)
+				failed = err
 			}
+		}
+		if failed != nil {
+			// 不标记已解除，下一轮（5 分钟后）再试；否则另一边的警告组会一直留着
+			if time.Since(p.ExpiresAt) < warnLiftRetry {
+				continue
+			}
+			rt.Audit(p.GuildID, fmt.Sprintf("⚠️ 警告 %d 到期后一直摘不掉 <@%s> 的警告身份组，不再重试，请手动摘。错误：%s", p.ID, p.UserID, core.ExplainError(failed)))
 		}
 		_ = rt.Store.MarkLifted(ctx, p.ID)
 		_ = rt.Store.Log(ctx, p.ActionID, "", "warn_expired", map[string]any{"punishment": p.ID, "user": p.UserID})
 	}
 }
+
+// extraKeptUntil 禁言时对方已有更长的 DC 禁言，记下保留的结束时间（Unix 秒），只用于回执。
+const extraKeptUntil = "kept_until"
+
+// extraUnbanFailed 「踢出并删消息」封禁后解封没成功（重试过一次）：记下 Discord 返回的错误。
+// 有它说明人已移出、消息已删，但对方还在封禁列表里。
+const extraUnbanFailed = "unban_failed"
+
+// extraRebanned 「封禁+删消息」时对方原本已封禁，先解封再带删消息重封过（为了让 Discord 真的删消息）。
+const extraRebanned = "rebanned"
+
+// unbanRetryWait 「踢出并删消息」解封没成功时，等多久再试一次。
+var unbanRetryWait = 2 * time.Second
+
+const (
+	// stillBannedNote 写在回执、留痕卡（额外说明）、日志频道里。
+	stillBannedNote = "⚠️ 人已移出、消息已删，但解封没成功：对方现在仍是封禁状态，需要用 /解封（或 /查记录 的「按 ID 解封」）放开"
+	// stillBannedRecordNote 接在处罚记录的理由后面，查记录时看得到。
+	stillBannedRecordNote = "〔踢出并删消息时解封没成功，对方仍是封禁状态，要用 /解封 放开〕"
+)
 
 // ExtraQuiet 在 Action.Extra 里标「不公示」（目前只有封禁用）。
 const ExtraQuiet = "quiet"

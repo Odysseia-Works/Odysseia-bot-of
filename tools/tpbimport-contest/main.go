@@ -1,4 +1,4 @@
-// tpbimport-contest：把 TPB（旧 bot）赛事模块的数据（data/contest*.json）离线导入到本 bot 的数据库。
+// tpbimport-contest：把 TPB 赛事模块的数据（data/contest*.json）离线导入到本 bot 的数据库。
 //
 //	tpbimport-contest -tpb /var/lib/odysseia-bot/tpb-data -db data/bot.db [-dry-run]
 //

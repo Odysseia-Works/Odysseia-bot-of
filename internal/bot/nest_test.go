@@ -138,3 +138,29 @@ func TestNestContest(t *testing.T) {
 		}
 	}
 }
+
+// 消息右键菜单超过旧上限 5 个时，注册失败的退路是去掉后加的那几个；没超过不动。
+func TestWithoutExtraMenus(t *testing.T) {
+	all := allCmds(t)
+	menus := func(cmds []*discordgo.ApplicationCommand) (n int, extra bool) {
+		for _, c := range cmds {
+			if c.Type == discordgo.MessageApplicationCommand {
+				n++
+				extra = extra || slices.Contains(extraMenus, c.Name)
+			}
+		}
+		return
+	}
+	n, extra := menus(all)
+	if n <= legacyMenuLimit || !extra {
+		t.Fatalf("现在应该有超过 %d 个消息右键菜单、其中有可去掉的：%d %v", legacyMenuLimit, n, extra)
+	}
+	slim := withoutExtraMenus(all)
+	if sn, sextra := menus(slim); sn > legacyMenuLimit || sextra || len(all)-len(slim) != n-sn {
+		t.Errorf("去掉以后还有 %d 个消息右键菜单（可去掉的还在=%v）", sn, sextra)
+	}
+	few := []*discordgo.ApplicationCommand{{Type: discordgo.MessageApplicationCommand, Name: extraMenus[0]}, {Name: "x"}}
+	if got := withoutExtraMenus(few); len(got) != len(few) {
+		t.Error("没超过上限不该去掉")
+	}
+}

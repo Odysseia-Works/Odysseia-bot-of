@@ -2,7 +2,7 @@
 Description=odysseia-bot 实例 %i（同一份程序，用自己的 bot 账号和模块）
 After=network-online.target
 Wants=network-online.target
-# 10 分钟内起不来 5 次（比如线上配置被改坏，-check 一直失败）就停下并告警，不再无限重启（体检 M1）
+# 10 分钟内起不来 5 次（比如线上配置被改坏，-check 一直失败）就停下并告警，不再无限重启
 StartLimitIntervalSec=10min
 StartLimitBurst=5
 OnFailure=odysseia-bot-alert@instance-%i.service
@@ -14,7 +14,7 @@ Group=odysseia-bot
 WorkingDirectory=/var/lib/odysseia-bot
 # 这个实例的其他密钥（root 所有，600）
 EnvironmentFile=/etc/odysseia-bot/instances/%i.env
-# bot token 走 systemd 凭据（体检 L4），文件 root 所有、600，用 set-token.sh %i 填
+# bot token 走 systemd 凭据，文件 root 所有、600，用 set-token.sh %i 填
 LoadCredential=discord_token:/etc/odysseia-bot/instances/%i.token
 Environment=BOT_CONFIG=/etc/odysseia-bot/instances/%i.yaml
 Environment=BOT_DB=/var/lib/odysseia-bot/%i.db

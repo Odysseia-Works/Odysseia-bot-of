@@ -26,7 +26,7 @@ type Thread struct {
 	Pinned     bool   // 论坛帖带 pinned 标记
 	Locked     bool
 	LastActive time.Time // 最后活动时间，见 LastActivity
-	// NoPerm bot 在上级频道里没有管理子区/读历史权限：不归档，但计入全服总数（和原 bot 一样占名额）。
+	// NoPerm bot 在上级频道里没有管理子区/读历史权限：不归档，但计入全服总数（照样占名额）。
 	NoPerm bool
 	// Fallback 帖子里没有消息，最后活动按建帖时间算。
 	Fallback bool
@@ -66,7 +66,7 @@ type Params struct {
 	// LastBump 每个置顶帖上次被保活的时间（没有记录就不在 map 里）。
 	LastBump map[string]time.Time
 
-	// 以下照主服现在跑的 archive-bot 3 月版（350c684）。
+	// 以下是可选规则。
 	// InactiveOff 关掉「多少天没动静就归档」，只按上限挤。
 	InactiveOff bool
 	// Protected 新帖保护频道（按上级频道判断），ProtectNew 保护期：创建不满保护期的帖子不归档（仍计入总数）。
@@ -174,7 +174,7 @@ func Compute(threads []Thread, p Params) Plan {
 		}
 	}
 
-	// 优先归档频道的帖子排最前（archive-bot 3 月版：「已忽略活跃度优先处理」），
+	// 优先归档频道的帖子排最前（不看活跃度），
 	// 其余从老到新排，时间相同按 ID 排，保证结果稳定。
 	sort.SliceStable(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
@@ -295,7 +295,7 @@ func idLess(a, b string) bool {
 
 // ---- 最后活跃时间分布（报告用） ----
 
-// DistBuckets 分布的分档（上界，含边界，和原 bot 的 <=1 / <=3 / <=7 天一样）。最后一档是「更早」。
+// DistBuckets 分布的分档（上界，含边界：<=1 / <=3 / <=7 天）。最后一档是「更早」。
 var DistBuckets = []struct {
 	Label string
 	Upper time.Duration

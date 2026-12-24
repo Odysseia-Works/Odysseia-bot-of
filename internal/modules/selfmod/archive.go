@@ -30,7 +30,11 @@ const (
 	mediaExts     = ".jpg .jpeg .png .gif .webp .mp4 .mov .avi .webm .mkv .flv .wmv"
 )
 
-var httpClient = &http.Client{Timeout: fetchTimeout}
+// httpClient 不跟随重定向：只收 Discord CDN 本身的回应
+var httpClient = &http.Client{
+	Timeout:       fetchTimeout,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
 
 func hasExt(list, name string) bool {
 	ext := strings.ToLower(path.Ext(name))

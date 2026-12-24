@@ -13,7 +13,7 @@ import (
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/core"
 )
 
-// 指令照原归档 bot（名字改成中文）：
+// 指令（与 archive-bot 的英文指令一一对应）：
 //
 //	/归档 规则        ← /set-archive-rules（改全服上限、新帖保护天数；只填要改的）
 //	/归档 立即执行    ← /manual-guild-archive
@@ -22,8 +22,8 @@ import (
 //	/归档查看 配置     ← /view-guild-config（任何人可用）
 //	/归档查看 活跃帖统计 ← /count-active-threads（任何人可用）
 //
-// 原 bot 的管理指令要「管理服务器」权限，这里一样：Discord 菜单里默认只给有这个权限的人看，执行时再查一遍。
-// 原 bot 的 max_active_posts（单频道上限）在 3 月版里没有用到，这里不做。
+// 管理指令要「管理服务器」权限：Discord 菜单里默认只给有这个权限的人看，执行时再查一遍。
+// 不支持单频道上限（archive-bot 的 max_active_posts）。
 
 var zeroF = 0.0
 

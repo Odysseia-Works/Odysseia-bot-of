@@ -2,7 +2,7 @@
 // 投稿（频道里的投稿入口按钮）、作品展示（置顶的最近投稿、翻页的完整列表）、主办人拒稿 / 设奖 / 完赛、
 // 参赛身份组、书单同步（外部索引页，默认关）。
 //
-// 指令（TPB 原来是 20 多条单独的指令，这里收成三处）：
+// 指令（TPB 的 20 多条单独指令在这里收成三处）：
 //
 //	/查看赛事稿件                    所有人（TPB 的 /view-submissions，中文名就是它）
 //	/赛事 更新信息|更新标题|重新生成消息|比赛身份组   主办人（申请人）和管理员在赛事频道里用（TPB 的 /赛事-更新赛事信息 等）
@@ -141,7 +141,7 @@ func has(id string, prefixes ...string) bool {
 	return false
 }
 
-// routeComponent 按钮、下拉。不是赛事的返回 nil。顺序照 TPB 的 interactionCreate.js。
+// routeComponent 按钮、下拉。不是赛事的返回 nil。顺序与 TPB 的 interactionCreate.js 相同。
 func (m *Module) routeComponent(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, id string) func() {
 	switch {
 	// 申请入口、审核帖
@@ -200,7 +200,7 @@ func (m *Module) routeComponent(ctx context.Context, rt *core.Runtime, i *discor
 		return func() { m.onFinalProceed(ctx, rt, i, strings.TrimPrefix(id, "final_confirm_proceed_")) }
 	case strings.HasPrefix(id, "final_confirm_cancel_"):
 		return func() { m.onFinalCancel(rt, i) }
-	// TPB 更早的稿件管理面板（TPB 自己后来也接不上了）：能对上的照做，其余请重新打开
+	// TPB 早期版本的稿件管理面板：能对上的照做，其余请重新打开
 	case strings.HasPrefix(id, "manage_close_"):
 		return func() { updateMsg(rt, i, "✅ 稿件管理界面已关闭。", nil) }
 	case has(id, "confirm_delete_", "quick_delete_"):

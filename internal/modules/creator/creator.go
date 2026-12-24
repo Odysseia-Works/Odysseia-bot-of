@@ -201,7 +201,7 @@ func (ForumSource) Check(ctx context.Context, rt *core.Runtime, userID, link str
 	if err != nil || forum == nil || forum.Type != discordgo.ChannelTypeGuildForum {
 		return w, msgNotForumPost
 	}
-	p := post{GuildName: gName, ForumName: forum.Name, Name: th.Name, Link: strings.TrimSpace(link)}
+	p := post{GuildName: gName, ForumName: forum.Name, Name: th.Name, Link: pl.URL()}
 	w = worksource.Work{Link: p.Link, Title: th.Name, Place: gName, SourceGuildID: pl.GuildID, ForumID: forum.ID, ThreadID: th.ID, Required: spec.Reactions}
 	if !spec.ForumAllowed(pl.GuildID, forum.ID) {
 		return w, msgForumDenied(p)

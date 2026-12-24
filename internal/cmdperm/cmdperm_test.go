@@ -90,7 +90,11 @@ func TestThreadCommandsListed(t *testing.T) {
 func TestNoStaleEntries(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.BackTop.Enabled = true
-	cfg.Election.TestMode = true // /募选测试 只在测试模式注册
+	cfg.Election.TestMode = true    // /募选测试 只在测试模式注册
+	cfg.Ticket.Enabled = true       // /工单 只在启用工单时注册
+	cfg.ProposalGate.Enabled = true // /提案许可 只在启用提案入口通行时注册
+	cfg.WishBoard.Enabled = true    // /许愿区 只在启用许愿区时注册
+	cfg.RoleSync.Enabled = true     // /身份组同步 只在启用身份组同步时注册
 	have := map[string]bool{}
 	for _, m := range modules.All(cfg) {
 		for _, c := range m.Commands() {

@@ -1,5 +1,5 @@
 // Package threads 是消息和帖子管理：删消息、冲水、标注、帖子锁定/归档/置顶/删除/慢速/改名/移出/帖内禁言、改频道名，
-// 以及帖主自助管理（/自助管理 菜单、右键「子区禁言/解除」）和冲水面板。
+// 以及帖主自助管理（/自助管理 菜单、右键「子区禁言/解除」）、冲水面板和 /嵌入恢复。
 // 帖内禁言的入口是右键「子区禁言/解除」和 /处罚 面板里的「帖内禁言」「解除帖内禁言」（那边直接提出 thread_mute 动作）。
 //
 // 所有写操作都通过 rt.Propose 走统一流程，权限全部由能力表（policy）判断；
@@ -49,6 +49,16 @@ func sub(name, desc string, opts ...*discordgo.ApplicationCommandOption) *discor
 	}
 }
 
+// subNoticeReason 和 sub 一样，但「理由」会公示在帖子里（锁定用）。
+func subNoticeReason(name, desc string) *discordgo.ApplicationCommandOption {
+	r := reasonOpt()
+	r.Description = "建议填写，会公示在帖子里并写进日志"
+	return &discordgo.ApplicationCommandOption{
+		Type: discordgo.ApplicationCommandOptionSubCommand, Name: name, Description: desc,
+		Options: []*discordgo.ApplicationCommandOption{r},
+	}
+}
+
 func floatp(f float64) *float64 { return &f }
 
 // Commands 注意：管理类命令都不设 DefaultMemberPermissions——帖主是普通成员也要能用，
@@ -59,6 +69,7 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 		{Type: discordgo.MessageApplicationCommand, Name: cmdMessagePin},
 		{Type: discordgo.UserApplicationCommand, Name: cmdThreadMute},
 		selfManageCommand(),
+		embedRestoreCommand(),
 		{
 			Name:        cmdPurge,
 			Description: "打开冲水面板（选成员、频道、时间）；填了条数就直接删本频道最近 N 条",
@@ -73,8 +84,8 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 			Name:        cmdThread,
 			Description: "管理当前帖子（只能在帖子里用）",
 			Options: []*discordgo.ApplicationCommandOption{
-				sub("锁定", "锁定这个帖子，之后只有管理能发言"),
-				sub("解锁", "解锁这个帖子"),
+				subNoticeReason("锁定", "锁定这个帖子并在帖子里公示原因，之后只有管理能发言"),
+				sub("解锁", "解锁这个帖子（帖子里会发解锁公示）"),
 				sub("归档", "归档这个帖子"),
 				sub("置顶", "在论坛里置顶或取消置顶这个帖子"),
 				sub("删除", "删除整个帖子（不能恢复）"),
@@ -118,6 +129,8 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 		m.onSelfManage(ctx, rt, i)
 	case cmdThreadMute:
 		m.onThreadMuteMenu(ctx, rt, i)
+	case cmdEmbedRestore:
+		m.onEmbedRestore(ctx, rt, i)
 	default:
 		return false
 	}

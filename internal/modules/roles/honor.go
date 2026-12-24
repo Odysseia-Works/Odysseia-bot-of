@@ -325,7 +325,7 @@ func onDutyQuit(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionC
 
 // honorScanLoop 启动后过一会儿、之后每 6 小时看一次：荣誉名单里有没扫过的组，就把全服成员列一遍补记录。
 func (m *Module) honorScanLoop(ctx context.Context, rt *core.Runtime) {
-	if !sleepCtx(ctx, honorScanDelay) {
+	if !core.Sleep(ctx, honorScanDelay) {
 		return
 	}
 	for {
@@ -335,7 +335,7 @@ func (m *Module) honorScanLoop(ctx context.Context, rt *core.Runtime) {
 			}
 			m.honorScanGuild(ctx, rt, g.ID)
 		}
-		if !sleepCtx(ctx, honorScanPeriod) {
+		if !core.Sleep(ctx, honorScanPeriod) {
 			return
 		}
 	}
@@ -382,7 +382,7 @@ func (m *Module) honorScanGuild(ctx context.Context, rt *core.Runtime, guildID s
 		if ctx.Err() != nil || rt.Paused(ctx) {
 			return // 没扫完不标记，下次重来
 		}
-		page, err := listPage(ctx, rt, guildID, after)
+		page, err := rt.MembersPage(ctx, guildID, after)
 		if err != nil {
 			rt.Log.Warn("荣誉补记录：列成员失败", "guild", guildID, "err", err)
 			return
@@ -401,11 +401,11 @@ func (m *Module) honorScanGuild(ctx context.Context, rt *core.Runtime, guildID s
 				}
 			}
 		}
-		if len(page) < sweepPageSize || page[len(page)-1].User == nil {
+		if len(page) < core.MemberPageSize || page[len(page)-1].User == nil {
 			break
 		}
 		after = page[len(page)-1].User.ID
-		if !sleepCtx(ctx, sweepPagePace) {
+		if !core.Sleep(ctx, sweepPagePace) {
 			return
 		}
 	}
@@ -477,7 +477,7 @@ func publishKindPanel(ctx context.Context, rt *core.Runtime, i *discordgo.Intera
 		}
 	}
 	// 按类型发：能发面板（role_panel）就行，不再逐组对 role_panel 的 roles 名单——那份名单只管不带类型的旧式选组面板；
-	// 选的组必须属于这一类（下面检查），荣誉类另要 admin（上面已查）。11-29 罗伯斯敏尔选组发被「你不能发或收」拦住。
+	// 选的组必须属于这一类（下面检查），荣誉类另要 admin（上面已查）。
 	if !rt.CheckOnly(ctx, i, &core.Action{Kind: kindPanel}) {
 		return
 	}

@@ -11,7 +11,7 @@ import (
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/config"
 )
 
-// 以下测试覆盖 archive-bot 3 月版（350c684）的可选规则（新帖保护、优先频道、回顶消息），以及 11-19 版的报告格式。
+// 以下测试覆盖归档的可选规则（新帖保护、优先频道、回顶消息），以及归档报告的格式。
 
 // thAt 造一个帖子：帖子 ID 的雪花时间是 created，最后活动在 lastAgo 之前，上级频道 parent。
 func thAt(seq uint64, parent string, created time.Time, lastAgo time.Duration) Thread {
@@ -30,7 +30,7 @@ func marchParams(max int) Params {
 }
 
 func TestMarchNoInactiveRule(t *testing.T) {
-	// 没超上限时，哪怕 30 天没动静也不归档（3 月版没有「多少天没动静」这条）。
+	// 没超上限时，哪怕 30 天没动静也不归档（inactive_off 开着时没有「多少天没动静」这条）。
 	threads := []Thread{th(1, 30*24*time.Hour), th(2, time.Hour)}
 	p := Compute(threads, marchParams(10))
 	if len(p.Archive) != 0 || p.Inactive != 0 {
@@ -148,7 +148,7 @@ func TestTopLink(t *testing.T) {
 	plain := &discordgo.Message{Author: &discordgo.User{ID: "me"}, Content: "hi"}
 	authors := map[string]bool{"oldbot": true}
 	if !IsTopLink(mine, "me", authors) || !IsTopLink(old, "me", authors) {
-		t.Fatalf("自己和原 bot 的回顶消息都应认出")
+		t.Fatalf("自己和 archive-bot 的回顶消息都应认出")
 	}
 	if IsTopLink(other, "me", authors) || IsTopLink(plain, "me", authors) {
 		t.Fatalf("别人的消息、普通消息不能认成回顶消息")
@@ -158,7 +158,7 @@ func TestTopLink(t *testing.T) {
 func TestReportEmbed(t *testing.T) {
 	g := &config.Guild{Key: "main"}
 	set := config.ArchiveSettings{InactiveAfter: config.Duration(7 * 24 * time.Hour), Exclude: []string{"blk"}}
-	// 没有动作也照原 bot 每轮发
+	// 没有动作也每轮发
 	if e := reportEmbed(g, &result{plan: Plan{Total: 10}, set: set, limit: 900, capOn: true}); e == nil {
 		t.Fatalf("每轮都应发报告")
 	}

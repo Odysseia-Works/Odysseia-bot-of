@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -96,6 +97,8 @@ func (h handler) Describe(rt *core.Runtime, a *core.Action) []string {
 		return []string{fmt.Sprintf("领取归档查看身份组 <@&%s>", a.RoleID)}
 	case opRemove:
 		return []string{fmt.Sprintf("退出归档查看身份组 <@&%s>", a.RoleID)}
+	case opSettings:
+		return []string{"修改搬石公投设置（改前 → 改后）：\n• " + strings.ReplaceAll(a.Extra["diff"], "\n", "\n• ")}
 	}
 	return []string{"发起搬石公投"}
 }
@@ -108,6 +111,11 @@ func (h handler) Execute(ctx context.Context, rt *core.Runtime, a *core.Action) 
 		return execMute(ctx, rt, a)
 	case opAdd, opRemove:
 		return execArchiveView(ctx, rt, a)
+	case opSettings:
+		if h.kind != kindConfig {
+			break
+		}
+		return execSettings(ctx, rt, a)
 	}
 	return "", errors.New("这个操作不能直接执行")
 }

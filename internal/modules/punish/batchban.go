@@ -24,6 +24,7 @@ import (
 
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/core"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/policy"
+	"github.com/Odysseia-Works/Odysseia-bot-of/internal/store"
 )
 
 const (
@@ -64,7 +65,8 @@ func OpenBatchBan(ctx context.Context, rt *core.Runtime, i *discordgo.Interactio
 		Description: fmt.Sprintf("一次永久封禁多个人（最多 %d 个），比如清理一批刷屏号。\n\n"+
 			"点「填写名单并提交」，在表单里贴用户 ID（空格、换行、逗号隔开都行，也可以直接贴 <@提及>），填理由。\n"+
 			"提交后会出确认卡：职务不比你低的人、bot 会被剔除并列出来，其余的你确认后执行。\n\n"+
-			"执行后在公示频道发一条汇总，汇总下面的子区里每个人一条封禁公示；每人各有处罚编号，可以用 /查记录 查、单独撤销。", batchMax),
+			"执行后在公示频道发一条汇总，汇总下面的子区里每个人一条封禁公示；每人各有处罚编号。\n\n"+
+			"**封错了要放一个人**：`/查记录` → 点「输入用户 ID」→ 在「选一条记录处理」里选他的封禁 → 「解封」或「撤销」。", batchMax),
 		Color: 0xE04040,
 	}
 	_ = rt.S.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
@@ -249,7 +251,7 @@ func banMany(ctx context.Context, rt *core.Runtime, a *core.Action, gid string, 
 	}
 	var ok []string
 	for _, id := range ids {
-		if err := rt.S.GuildBanCreateWithReason(gid, id, a.Reason, days, discordgo.WithContext(ctx), opt); err != nil {
+		if err := banCreate(rt, gid, id, days, discordgo.WithContext(ctx), opt); err != nil {
 			failed[id] = core.ExplainError(err)
 			continue
 		}
@@ -285,6 +287,7 @@ func (batchBanAction) Execute(ctx context.Context, rt *core.Runtime, a *core.Act
 
 	batch := a.ID
 	var cards []*discordgo.MessageEmbed
+	var pids []int64
 	var firstID, lastID int64
 	for _, uid := range okMain {
 		one := ban
@@ -296,9 +299,10 @@ func (batchBanAction) Execute(ctx context.Context, rt *core.Runtime, a *core.Act
 		lastID = pid
 		cards = append(cards, PublicEmbed(Announcement{Kind: "ban", UserID: uid, ActorID: a.ActorID, ApproverID: a.Extra["approver"],
 			Reason: a.Reason, Scope: guildNames(rt, scope[uid]), PunishmentID: pid}))
+		pids = append(pids, pid)
 		notifyTarget(rt, &one, uid, 0, pid, 0)
 	}
-	announceBatch(rt, a, gids, cards, okMain, failed, firstID, lastID)
+	announceBatch(rt, a, gids, cards, pids, okMain, failed, firstID, lastID)
 
 	res := fmt.Sprintf("已永久封禁 %d 人（批次 %s", len(okMain), batch)
 	if firstID > 0 {
@@ -330,7 +334,16 @@ func firstFail(f map[string]string) string {
 }
 
 // announceBatch 每个相关服务器的处罚公示区：一条汇总，下面开子区，子区里每人一条公示（一条消息最多 10 张卡）。
-func announceBatch(rt *core.Runtime, a *core.Action, gids []string, cards []*discordgo.MessageEmbed, banned []string, failed map[string]string, firstID, lastID int64) {
+// pids 和 cards 一一对应。发出去的汇总和公示卡都记下来，改理由时原地改（见 reason.go）。
+func announceBatch(rt *core.Runtime, a *core.Action, gids []string, cards []*discordgo.MessageEmbed, pids []int64, banned []string, failed map[string]string, firstID, lastID int64) {
+	ctx := context.Background()
+	remember := func(kind string, m *discordgo.Message, ids []int64) {
+		for _, pid := range ids {
+			if pid > 0 {
+				_ = rt.Store.AddPunishmentMessage(ctx, store.PunishmentMessage{PunishmentID: pid, Kind: kind, ChannelID: m.ChannelID, MessageID: m.ID})
+			}
+		}
+	}
 	now := time.Now().Format(time.RFC3339)
 	desc := fmt.Sprintf("**人数：** %d 人\n**管理员：** <@%s>\n**原因：** %s", len(banned), a.ActorID, clampText(a.Reason, 1000))
 	if firstID > 0 {
@@ -358,6 +371,7 @@ func announceBatch(rt *core.Runtime, a *core.Action, gids []string, cards []*dis
 			rt.Log.Warn("批量永封汇总公示发送失败", "guild", gid, "err", err)
 			continue
 		}
+		remember(kindBatchHead, msg, pids)
 		th, err := rt.S.MessageThreadStartComplex(ch, msg.ID, &discordgo.ThreadStart{
 			Name: truncate(fmt.Sprintf("批量永封 %d 人 · %s", len(banned), a.Reason), 90), AutoArchiveDuration: 10080})
 		if err != nil {
@@ -371,8 +385,13 @@ func announceBatch(rt *core.Runtime, a *core.Action, gids []string, cards []*dis
 					e.Timestamp = now
 				}
 			}
-			if _, err := rt.S.ChannelMessageSendComplex(th.ID, &discordgo.MessageSend{Embeds: batch, AllowedMentions: &discordgo.MessageAllowedMentions{}}); err != nil {
+			m, err := rt.S.ChannelMessageSendComplex(th.ID, &discordgo.MessageSend{Embeds: batch, AllowedMentions: &discordgo.MessageAllowedMentions{}})
+			if err != nil {
 				rt.Log.Warn("批量永封子区公示发送失败", "guild", gid, "err", err)
+				continue
+			}
+			if start < len(pids) {
+				remember("announce", m, pids[start:min(start+10, len(pids))])
 			}
 		}
 		if len(failed) > 0 {

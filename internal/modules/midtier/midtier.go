@@ -1,6 +1,6 @@
 // Package midtier 是中层处罚的两条指令：
 //
-//	/中层      中层（风纪委员、反商业化委员会等）用的处罚面板（面板本身和 /处罚 是同一套代码，在 punish 包里 mid.go），
+//	/中层      中层（风纪委员、反商业化委员会等）用的处罚面板（和右键「处罚」是同一个面板，在 punish 包里），
 //	           以及风纪委员的锁帖、解锁（原 /管理 锁帖、解锁，代码在 threads 包 modlock.go）。
 //	/中层配置  管理组用：查看、修改哪些身份组算中层可用、禁言上限、警告上限。
 //
@@ -73,7 +73,7 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 			Options: []*discordgo.ApplicationCommandOption{
 				{
 					Type: discordgo.ApplicationCommandOptionSubCommand, Name: "处罚",
-					Description: "中层处罚面板",
+					Description: "处罚面板：禁言、警告期（违规类型可选）",
 					Options: []*discordgo.ApplicationCommandOption{
 						{Type: discordgo.ApplicationCommandOptionUser, Name: "用户", Description: "可选：预先选好处罚对象"},
 					},
@@ -81,6 +81,13 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 				{
 					Type: discordgo.ApplicationCommandOptionSubCommand, Name: "改理由",
 					Description: "改自己发的处罚的理由（公示里换成新理由）",
+					Options: []*discordgo.ApplicationCommandOption{
+						{Type: discordgo.ApplicationCommandOptionInteger, Name: "编号", Description: "处罚编号（公示和查记录里有）", Required: true, MinValue: &minID},
+					},
+				},
+				{
+					Type: discordgo.ApplicationCommandOptionSubCommand, Name: "改时长",
+					Description: "改自己发的禁言、警告的时长（填错时间时用）",
 					Options: []*discordgo.ApplicationCommandOption{
 						{Type: discordgo.ApplicationCommandOptionInteger, Name: "编号", Description: "处罚编号（公示和查记录里有）", Required: true, MinValue: &minID},
 					},
@@ -118,6 +125,8 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 			threads.ProposeModLock(ctx, rt, i, o.String("帖子id"), "", true)
 		case "改理由":
 			punish.OpenReasonEdit(ctx, rt, i, o.Int("编号"))
+		case "改时长":
+			punish.OpenDurationEdit(ctx, rt, i, o.Int("编号"))
 		default: // 处罚
 			punish.OpenMidPanel(ctx, rt, i, punish.OptionUser(i, o.ID("用户")))
 		}
@@ -145,8 +154,44 @@ func (m *Module) Start(ctx context.Context, rt *core.Runtime) {
 			rt.Log.Warn("写中层配置初始值失败", "guild", g.ID, "err", err)
 		} else if wrote {
 			rt.Log.Info("中层配置：数据库里还没有，写入配置文件的初始值", "guild", g.ID)
+			continue
+		}
+		cur, err := rt.Store.MidTier(ctx, g.ID)
+		if err != nil || cur == nil {
+			continue
+		}
+		if merged, added := mergeSeedRoles(*cur, seed); len(added) > 0 {
+			if err := rt.Store.SaveMidTier(ctx, g.ID, merged); err != nil {
+				rt.Log.Warn("补中层可用身份组失败", "guild", g.ID, "err", err)
+			} else {
+				rt.Log.Info("中层配置：补进配置文件新加的中层可用身份组", "guild", g.ID, "roles", added)
+			}
 		}
 	}
+}
+
+// mergeSeedRoles 数据库里的中层设置还是配置文件写进去的（没在 /中层配置 改过、也不是 TPB 导入的），
+// 就把配置文件 mid_tier.allowed_roles 里新加的组补进去（只加不删，上限不动）。返回补后的设置和补了哪些。
+// 改过的不动：那以 Discord 里的设置为准，要加就在那个服务器用 /中层配置 加。
+func mergeSeedRoles(cur, seed store.MidTier) (store.MidTier, []string) {
+	if cur.Source != store.MidTierFromConfig {
+		return cur, nil
+	}
+	var added []string
+	for _, id := range seed.AllowedRoles {
+		if !slices.Contains(cur.AllowedRoles, id) && !slices.Contains(added, id) {
+			added = append(added, id)
+		}
+	}
+	if len(added) == 0 {
+		return cur, nil
+	}
+	out := cur
+	out.AllowedRoles = append(slices.Clone(cur.AllowedRoles), added...)
+	if len(out.AllowedRoles) > 25 { // /中层配置 的选择器最多 25 个
+		return cur, nil
+	}
+	return out, added
 }
 
 // ---- /中层配置 面板 ----
@@ -272,8 +317,8 @@ func handleConfig(ctx context.Context, rt *core.Runtime, i *discordgo.Interactio
 		_ = rt.S.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 			Type: discordgo.InteractionResponseModal,
 			Data: &discordgo.InteractionResponseData{CustomID: mcLimForm, Title: "修改中层时长上限", Components: []discordgo.MessageComponent{
-				discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: fTimeout, Label: "禁言上限（最长 28 天）",
-					Style: discordgo.TextInputShort, Required: true, MaxLength: 20, Value: compactDuration(before.MaxTimeout()), Placeholder: "如 2h、3d、28d"}}},
+				discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: fTimeout, Label: "禁言上限（最长 365 天）",
+					Style: discordgo.TextInputShort, Required: true, MaxLength: 20, Value: compactDuration(before.MaxTimeout()), Placeholder: "如 2h、3d、28d、90d"}}},
 				discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: fWarn, Label: "警告上限",
 					Style: discordgo.TextInputShort, Required: true, MaxLength: 20, Value: compactDuration(before.MaxWarn()), Placeholder: "如 7d、60d"}}},
 			}},

@@ -13,8 +13,8 @@ import (
 var AlwaysOn = map[string]bool{"system": true}
 
 // Retired 停用了的模块：配置的 modules 里还写着也不报错，只是不跑（免得改代码和改配置必须同时上线）。
-// summary：/总结 11-25 停用，11-27 代码已删除（git 历史里有）。配置 modules 里还写着也不报错。
-var Retired = map[string]bool{"summary": true}
+// 现在没有停用的模块。
+var Retired = map[string]bool{}
 
 // Select 按配置的 modules 挑出这个进程要跑的模块。modules 没写就全部。
 // 写了不存在的模块名报错。

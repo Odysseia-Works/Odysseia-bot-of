@@ -1,6 +1,7 @@
 package midtier
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,8 +15,8 @@ import (
 
 func TestCommands(t *testing.T) {
 	cmds := New().Commands()
-	if len(cmds) != 2 || cmds[0].Name != "中层" || cmds[1].Name != "中层配置" || len(cmds[0].Options) != 4 || cmds[0].Options[0].Required ||
-		cmds[0].Options[1].Name != "改理由" || cmds[0].Options[2].Name != "锁帖" || cmds[0].Options[3].Name != "解锁" {
+	if len(cmds) != 2 || cmds[0].Name != "中层" || cmds[1].Name != "中层配置" || len(cmds[0].Options) != 5 || cmds[0].Options[0].Required ||
+		cmds[0].Options[1].Name != "改理由" || cmds[0].Options[2].Name != "改时长" || cmds[0].Options[3].Name != "锁帖" || cmds[0].Options[4].Name != "解锁" {
 		t.Fatalf("指令不对：%+v", cmds)
 	}
 	if !config.KnownAction(KindConfig) {
@@ -41,10 +42,13 @@ func TestDiffAndLimits(t *testing.T) {
 		d[1] != "禁言上限：28 天 → 2 小时" || d[2] != "警告上限：60 天 → 7 天" {
 		t.Fatalf("对比不对：%v", d)
 	}
-	for _, bad := range [][2]string{{"29d", "7d"}, {"x", "7d"}, {"1h", "y"}, {"1h", "400d"}} {
+	for _, bad := range [][2]string{{"366d", "7d"}, {"x", "7d"}, {"1h", "y"}, {"1h", "400d"}} {
 		if _, err := withLimits(before, bad[0], bad[1]); err == nil {
 			t.Errorf("%v 应报错", bad)
 		}
+	}
+	if after, err := withLimits(before, "90d", "7d"); err != nil || after.MaxTimeout() != 90*24*time.Hour {
+		t.Errorf("中层禁言上限可以超过 28 天：%+v %v", after, err)
 	}
 	if compactDuration(28*24*time.Hour) != "28d" || compactDuration(3*time.Hour) != "3h" || compactDuration(90*time.Minute) != "90m" {
 		t.Error("compactDuration 不对")
@@ -73,5 +77,29 @@ func TestRoleProblems(t *testing.T) {
 		if len(p) != 1 || !strings.Contains(p[0], want) {
 			t.Errorf("%s：应报「%s」，得到 %v", id, want, p)
 		}
+	}
+}
+
+func TestMergeSeedRoles(t *testing.T) {
+	seed := store.MidTier{AllowedRoles: []string{"1", "2", "3"}}
+	// 配置文件写进去的：补新加的，原来的顺序和上限不动
+	cur := store.MidTier{AllowedRoles: []string{"2", "1"}, MaxTimeoutS: 5, Source: store.MidTierFromConfig}
+	got, added := mergeSeedRoles(cur, seed)
+	if !slices.Equal(added, []string{"3"}) || !slices.Equal(got.AllowedRoles, []string{"2", "1", "3"}) || got.MaxTimeoutS != 5 {
+		t.Fatalf("got %+v added %v", got, added)
+	}
+	if !slices.Equal(cur.AllowedRoles, []string{"2", "1"}) {
+		t.Fatal("不该改到原来的切片")
+	}
+	// 改过的、TPB 导入的不动
+	for _, src := range []string{store.MidTierEdited, store.MidTierFromTPB} {
+		c := store.MidTier{AllowedRoles: []string{"1"}, Source: src}
+		if got, added := mergeSeedRoles(c, seed); len(added) != 0 || !slices.Equal(got.AllowedRoles, []string{"1"}) {
+			t.Fatalf("%s 不该动：%+v", src, got)
+		}
+	}
+	// 都有了就不动
+	if _, added := mergeSeedRoles(store.MidTier{AllowedRoles: []string{"3", "2", "1"}, Source: store.MidTierFromConfig}, seed); len(added) != 0 {
+		t.Fatal("都有了不该补")
 	}
 }

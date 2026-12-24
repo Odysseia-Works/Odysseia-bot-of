@@ -59,7 +59,7 @@ func handleApply(ctx context.Context, rt *core.Runtime, i *discordgo.Interaction
 	default:
 		return false
 	}
-	if strings.HasPrefix(id, termKeep) || strings.HasPrefix(id, termQuit) {
+	if strings.HasPrefix(id, TermKeepPrefix) || strings.HasPrefix(id, TermQuitPrefix) {
 		onTermButton(ctx, rt, i, id) // 私信里点的，没有 Member
 		return true
 	}
@@ -457,15 +457,8 @@ func timeLimitText(rule *config.RoleApply) string {
 	if rule.ExpireAfter > 0 {
 		return "发放后 " + config.HumanDuration(rule.ExpireAfter.D()) + " 自动收回"
 	}
-	if t := rule.Term; t != nil {
-		var parts []string
-		if t.AskEvery > 0 {
-			parts = append(parts, "每 "+config.HumanDuration(t.AskEvery.D())+" 私信问一次是否留任（不回复视为留任）")
-		}
-		if t.Max > 0 {
-			parts = append(parts, "任期满 "+config.HumanDuration(t.Max.D())+" 自动卸任，可以重新申请")
-		}
-		return strings.Join(parts, "；")
+	if t := rule.Term; t != nil && t.AskEvery > 0 {
+		return "每 " + config.HumanDuration(t.AskEvery.D()) + " 私信问一次是否留任（不回复视为留任）"
 	}
 	return ""
 }
@@ -489,9 +482,6 @@ func heldEmbed(ctx context.Context, rt *core.Runtime, guildID, userID, roleID, l
 		desc += fmt.Sprintf("\n发放时间：<t:%d:f>", g.GrantedAt.Unix())
 		if rule.ExpireAfter > 0 {
 			desc += fmt.Sprintf("\n到期：<t:%d:R>（到期自动收回）", g.GrantedAt.Add(rule.ExpireAfter.D()).Unix())
-		}
-		if t := rule.Term; t != nil && t.Max > 0 {
-			desc += fmt.Sprintf("\n任期满：<t:%d:R>（到时自动卸任，可以重新申请）", g.GrantedAt.Add(t.Max.D()).Unix())
 		}
 	}
 	if rule.NoExit {
@@ -864,6 +854,9 @@ func submitVote(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionC
 		label, config.HumanDuration(rule.Expire.D())), nil, nil)
 }
 
+// withdrawCooldown 撤回申请后多久才能再申请同一个身份组。
+const withdrawCooldown = time.Hour
+
 // withdraw 本人撤回进行中的申请。
 func withdraw(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, appID string) {
 	app, err := rt.Store.GetApplication(ctx, appID)
@@ -880,6 +873,10 @@ func withdraw(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCre
 		Data: &discordgo.InteractionResponseData{Content: fmt.Sprintf("✅ 已撤回你对 <@&%s> 的申请。", app.RoleID),
 			Components: []discordgo.MessageComponent{}, Embeds: []*discordgo.MessageEmbed{}, AllowedMentions: &discordgo.MessageAllowedMentions{}},
 	})
+	// 撤回后过一会儿才能再申请同一个组（每次申请都要发一张审核面板，不限的话能「申请—撤回—再申请」无限循环）
+	if err := rt.Store.SetCooldown(ctx, app.GuildID, app.RoleID, app.UserID, time.Now().Add(withdrawCooldown)); err != nil {
+		rt.Log.Warn("记撤回冷却失败", "app", appID, "err", err)
+	}
 	_ = rt.Store.Log(ctx, appID, app.UserID, "apply_withdrawn", nil)
 	rt.Audit(app.GuildID, fmt.Sprintf("🚫 **身份组申请撤回** · 申请人 <@%s> · 身份组 <@&%s> · 编号 `%s`", app.UserID, app.RoleID, appID))
 	refreshReview(ctx, rt, appID, "🚫 **申请人已撤回申请**。")

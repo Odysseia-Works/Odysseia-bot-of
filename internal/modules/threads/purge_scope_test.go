@@ -108,3 +108,47 @@ func TestExpandScope(t *testing.T) {
 		t.Fatal("不相干的排除项不该算")
 	}
 }
+
+func TestWidePurge(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	day := 24 * time.Hour
+	cases := []struct {
+		name string
+		p    purgeParams
+		want bool
+	}{
+		{"一个频道最近 24 小时", purgeParams{Channels: []string{"1"}, After: now.Add(-day)}, false},
+		{"五个频道最近 30 天", purgeParams{Channels: []string{"1", "2", "3", "4", "5"}, After: now.Add(-30 * day)}, false},
+		{"六个频道", purgeParams{Channels: []string{"1", "2", "3", "4", "5", "6"}, After: now.Add(-time.Hour)}, true},
+		{"全部历史", purgeParams{Channels: []string{"1"}}, true},
+		{"早于七天前", purgeParams{Channels: []string{"1"}, Before: now.Add(-7 * day)}, true},
+		{"自定义起点在一年前", purgeParams{Channels: []string{"1"}, After: now.Add(-365 * day)}, true},
+	}
+	for _, c := range cases {
+		if got := widePurge(c.p, now); got != c.want {
+			t.Errorf("%s：得到 %v", c.name, got)
+		}
+	}
+}
+
+// 只删自己的消息：范围再大也不标「大范围」（本人确认就行）；带了别人、没选人（＝所有人）照旧要标。
+func TestSelfOnlyPurgeNotWide(t *testing.T) {
+	now := time.Now()
+	wide := func(users []string, allGuild bool) (string, string) {
+		d := purgeDraft{ID: "d", ActorID: "100000000000000021", Origin: "900", Users: users, Range: "all", Channels: []string{"1"}, AllGuild: allGuild}
+		a := buildPanelAction(d, "", time.Time{}, now)
+		return a.Extra["wide"], a.Extra["all_guild"]
+	}
+	if w, _ := wide([]string{"100000000000000021"}, false); w != "" {
+		t.Error("只删自己的全部历史不该算大范围")
+	}
+	if w, _ := wide([]string{"100000000000000021", "100000000000000022"}, false); w != "1" {
+		t.Error("带了别人要算大范围")
+	}
+	if w, _ := wide(nil, false); w != "1" {
+		t.Error("没选人（所有人）要算大范围")
+	}
+	if _, g := wide([]string{"100000000000000021"}, true); g != "1" {
+		t.Error("只删自己但勾了全服务器，照旧按全服算")
+	}
+}

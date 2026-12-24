@@ -72,6 +72,7 @@ func init() {
 	core.Register(kindSendPing, handler{})
 	core.Register(kindEdit, handler{})
 	core.Register(kindCall, callHandler{})
+	core.Register(kindPush, pushHandler{})
 }
 
 var stores sync.Map
@@ -195,6 +196,11 @@ func visibleTo(ctx context.Context, rt *core.Runtime, ch *discordgo.Channel, use
 	return canView(g, viewParent(ctx, rt, ch), userID, roles)
 }
 
+// VisibleTo 给别的模块用的同一条规则（比如 /嵌入恢复 读消息之前先看发起人看不看得到那个频道）。
+func VisibleTo(ctx context.Context, rt *core.Runtime, ch *discordgo.Channel, userID string, roles []string) bool {
+	return visibleTo(ctx, rt, ch, userID, roles)
+}
+
 func (handler) Request(ctx context.Context, rt *core.Runtime, a *core.Action, actor policy.Subject) (policy.Request, error) {
 	if _, err := decode(a); err != nil {
 		return policy.Request{}, err
@@ -210,10 +216,10 @@ func (handler) Request(ctx context.Context, rt *core.Runtime, a *core.Action, ac
 	if !visibleTo(ctx, rt, ch, actor.UserID, actor.RoleIDs) {
 		return policy.Request{}, fmt.Errorf("你没有查看 <#%s> 的权限，不能让 bot 在那里发言或改消息", ch.ID)
 	}
-	// 留痕、公示、待批准、监控这些频道里的 bot 消息是记录，不能改（体检 M6）
+	// 留痕、公示、待批准、监控这些频道里的 bot 消息是记录，不能改
 	if a.Kind == kindEdit {
-		if why := protectedChannel(rt.Cfg, a.GuildID, ch.ID); why != "" {
-			return policy.Request{}, fmt.Errorf("<#%s> 是%s，里面的 bot 消息是留档记录，不能用机器人消息编辑修改", ch.ID, why)
+		if id, why := protectedChain(rt.Cfg, a.GuildID, chain); why != "" {
+			return policy.Request{}, fmt.Errorf("%s，里面的 bot 消息是留档记录，不能用机器人消息编辑修改", protectedWhere(ch.ID, id, why))
 		}
 	}
 	return policy.Request{Channels: chain}, nil
@@ -247,6 +253,25 @@ func protectedChannel(cfg *config.Config, guildID, channelID string) string {
 		}
 	}
 	return ""
+}
+
+// protectedChain 沿「频道 → 上级 → 再上级」逐级查：留档类频道下面的子区、帖子也算留档，
+// 命中哪一级就返回那一级的 ID 和名字，都没命中返回空。
+func protectedChain(cfg *config.Config, guildID string, chain []string) (id, name string) {
+	for _, c := range chain {
+		if name := protectedChannel(cfg, guildID, c); name != "" {
+			return c, name
+		}
+	}
+	return "", ""
+}
+
+// protectedWhere 拒绝提示的前半句：目标本身就是留档频道，或者是留档频道下面的子区。
+func protectedWhere(channelID, hitID, name string) string {
+	if hitID == channelID {
+		return fmt.Sprintf("<#%s> 是%s", channelID, name)
+	}
+	return fmt.Sprintf("<#%s> 是%s <#%s> 下面的子区", channelID, name, hitID)
 }
 
 func preview(content string, embeds []*discordgo.MessageEmbed) []string {

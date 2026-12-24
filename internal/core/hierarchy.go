@@ -9,6 +9,7 @@ import (
 // 这些动作 Discord 会检查 bot 的身份组是否比对方高。
 var hierarchyKinds = map[string]bool{
 	"timeout": true, "untimeout": true, "warn": true, "ban": true, "ban_request": true, "kick": true,
+	"qa_timeout": true, "qa_warn": true, "qa_ban": true,
 	"role_add": true, "role_remove": true, "role_claim": true, "role_unclaim": true, "role_panel": true,
 }
 

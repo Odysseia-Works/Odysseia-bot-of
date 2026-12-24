@@ -26,3 +26,5 @@ jobs:
       - run: python3 scripts/scan.py
       # 示例配置要能通过检查（有 private/config/ 时也检查里面的配置）
       - run: make check
+      # 去掉 private/export/exclude.txt 列的模块后也要能编译（只有带 private/ 时才跑）
+      - run: if [ -x private/scripts/check-export.sh ]; then private/scripts/check-export.sh; fi

@@ -15,7 +15,7 @@ import (
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/titleguard/engine"
 )
 
-// 数据都在 bot 的 SQLite 里，titleguard_ 开头的表。表结构和旧版 title-guard.sqlite 一致，为了识别旧数据保留。
+// 数据都在 bot 的 SQLite 里，titleguard_ 开头的表。表结构和 title-guard.sqlite 一致，便于识别已有数据。
 const schema = `
 CREATE TABLE IF NOT EXISTS titleguard_settings (
 	guild_id TEXT PRIMARY KEY,
@@ -172,7 +172,7 @@ const (
 	stateDryRun       = "dry_run"       // 试运行里走完了流程（没有真的通知或整改）
 )
 
-// Settings 是服务器级运行参数（旧 bot 的 tt_settings）。
+// Settings 是服务器级运行参数（对应 title-guard 的 tt_settings）。
 type Settings struct {
 	Enabled               bool   `json:"enabled"`
 	AlertChannelID        string `json:"alertChannelId"`
@@ -189,7 +189,7 @@ type Settings struct {
 	MultiRouteGroup       string `json:"multiRouteGroup"`
 }
 
-// DefaultSettings 和旧 bot 的默认值一致
+// DefaultSettings 默认设置（与 title-guard 的默认值一致）
 func DefaultSettings() Settings {
 	return Settings{
 		GraceNewHours: 24, GraceOldHours: 168, OldPostInactiveHours: 72,

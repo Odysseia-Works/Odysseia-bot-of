@@ -136,6 +136,12 @@ type db struct {
 	db   *sql.DB
 	once sync.Once
 	err  error
+
+	// 可改设置（settings.go）
+	settingsOnce sync.Once
+	settingsErr  error
+	cacheOnce    sync.Once
+	settings     *settingsCache
 }
 
 func (s *db) init() error {

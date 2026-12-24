@@ -3,8 +3,6 @@ package punish
 import (
 	"math"
 	"slices"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -52,53 +50,41 @@ func TestParseUserID(t *testing.T) {
 	}
 }
 
-// 面板种类按能力过滤：只列有能力的；帖内禁言两项只在帖子里出现，都看 thread_mute。
-func TestAvailableKinds(t *testing.T) {
-	can := func(acts ...string) func(string) bool {
-		return func(a string) bool { return slices.Contains(acts, a) }
+// 面板是禁言、警告、踢出、封禁；表单里封禁再分四种（都对应能力表的 ban），踢出再分三种（都对应 kick）。
+func TestPanelKinds(t *testing.T) {
+	if !slices.Equal(panelKinds, []string{"timeout", "warn", "kick", "ban"}) {
+		t.Fatalf("面板种类：%v", panelKinds)
 	}
-	cases := []struct {
-		name     string
-		acts     []string
-		inThread bool
-		want     []string
-	}{
-		{"什么都没有", nil, true, nil},
-		{"风纪", []string{"warn", "timeout", "history"}, false, []string{"timeout", "warn"}}, // 查记录在 /查记录
-		{"四字", []string{"fourword_punish", "fourword_restore"}, false, []string{"fourword_punish", "fourword_restore"}},
-		{"aff", []string{"aff_punish", "aff_backfill", "history"}, false, []string{"aff_punish", "aff_backfill"}},
-		{"只有恢复", []string{"fourword_restore"}, false, []string{"fourword_restore"}},
-		{"帖内禁言不在帖子里", []string{"thread_mute", "kick"}, false, []string{"kick"}},
-		{"帖内禁言在帖子里", []string{"thread_mute", "kick"}, true, []string{"kick", "thread_mute", "thread_unmute"}},
-		{"撤销不是种类", []string{"revoke"}, true, nil},
-		{"全都有", []string{"timeout", "warn", "untimeout", "kick", "ban_request", "ban", "unban", "history", "revoke",
-			"aff_punish", "aff_backfill", "fourword_punish", "fourword_restore", "thread_mute"}, true, panelKinds},
+	got := formKinds(panelView{kinds: []string{"timeout", "warn", "ban"}})
+	if !slices.Equal(got, []string{"timeout", "warn", "ban", kindBanQuiet, kindBanDel1, kindBanDel7}) {
+		t.Fatalf("管理组的处罚种类：%v", got)
 	}
-	for _, c := range cases {
-		got := availableKinds(can(c.acts...), c.inThread)
-		if !slices.Equal(got, c.want) {
-			t.Errorf("%s：得到 %v，应为 %v", c.name, got, c.want)
-		}
+	got = formKinds(panelView{kinds: []string{"timeout", "kick", "ban"}})
+	if !slices.Equal(got, []string{"timeout", "kick", kindKickDel1, kindKickDel7, "ban", kindBanQuiet, kindBanDel1, kindBanDel7}) {
+		t.Fatalf("能踢出的人的处罚种类：%v", got)
 	}
-	if len(panelKinds) > 25 {
-		t.Fatalf("下拉最多 25 项，现在 %d", len(panelKinds))
+	if kindAction(kindKickDel1) != "kick" || kindAction(kindKickDel7) != "kick" || banKind(kindKickDel1) {
+		t.Fatal("踢出并删消息应对应能力表的 kick")
 	}
-	for _, k := range panelKinds {
+	if got := formKinds(panelView{kinds: []string{"timeout", "warn"}}); !slices.Equal(got, []string{"timeout", "warn"}) {
+		t.Fatalf("中层的处罚种类：%v", got)
+	}
+	for _, k := range formKinds(panelView{kinds: panelKinds}) {
 		if !config.KnownAction(kindAction(k)) {
 			t.Errorf("种类 %s 对应的动作 %s 不在动作表里", k, kindAction(k))
 		}
 		if _, ok := core.HandlerFor(kindAction(k)); !ok {
 			t.Errorf("种类 %s 对应的动作 %s 没注册", k, kindAction(k))
 		}
-		if kindLabel(k) == "" || panelKindHint[k] == "" {
+		if formKindLabel[k] == "" || panelKindHint[k] == "" {
 			t.Errorf("种类 %s 缺名字或说明", k)
 		}
+		if !punishKinds[k] {
+			t.Errorf("种类 %s 理由应必填", k)
+		}
 	}
-	if kindLabel(kindHistory) != "查记录" || kindLabel(kindThreadUnmute) != "解除帖内禁言" || kindLabel("fourword_punish") != "四字处罚" {
-		t.Error("种类名字不对")
-	}
-	if !needsDuration(kindThreadMute) || needsDuration(kindThreadUnmute) || needsDuration("fourword_punish") {
-		t.Error("哪些种类要选时长不对")
+	if !banKind(kindBanDel7) || banKind("warn") || kindLabel(kindThreadUnmute) != "解除帖内禁言" {
+		t.Error("种类名字或动作不对")
 	}
 }
 
@@ -134,48 +120,58 @@ func TestRevokeIDs(t *testing.T) {
 	}
 }
 
-// 查记录：只给没撤销的记录配按钮，最多 10 个，每行 5 个。
-func TestRevokeButtons(t *testing.T) {
+// 留痕区、查记录的记录按钮：禁言多「提前解除」，封禁多「解封」，警告没有；提前解除的 custom_id 能解析回来。
+func TestRecordButtons(t *testing.T) {
+	labels := func(kind string, lift bool) []string {
+		var out []string
+		for _, b := range recordButtons(7, kind, lift, false, false)[0].(discordgo.ActionsRow).Components {
+			out = append(out, b.(discordgo.Button).Label)
+		}
+		return out
+	}
+	if got := labels("timeout", true); !slices.Equal(got, []string{"改理由", "撤销", "提前解除"}) {
+		t.Fatalf("禁言：%v", got)
+	}
+	if got := labels("ban", true); !slices.Equal(got, []string{"改理由", "撤销", "解封"}) {
+		t.Fatalf("封禁：%v", got)
+	}
+	if got := labels("warn", true); len(got) != 2 {
+		t.Fatalf("警告：%v", got)
+	}
+	if got := labels("timeout", false); len(got) != 2 {
+		t.Fatalf("已到期的禁言不该有提前解除：%v", got)
+	}
+	for _, op := range []string{"l", "ml"} {
+		gotOp, pid, ok := parseRevokeID(revokeID(op, 1532))
+		if !ok || gotOp != op || pid != 1532 {
+			t.Fatalf("%s 解析不回来", op)
+		}
+	}
 	now := time.Now()
-	var list []*store.Punishment
-	for id := int64(20); id >= 1; id-- {
-		p := &store.Punishment{ID: id, Kind: "warn"}
-		if id%3 == 0 {
-			p.RevokedAt = now
+	cases := []struct {
+		p    store.Punishment
+		want bool
+	}{
+		{store.Punishment{Kind: "timeout", ExpiresAt: now.Add(time.Hour)}, true},
+		{store.Punishment{Kind: "timeout", ExpiresAt: now.Add(-time.Hour)}, false},
+		{store.Punishment{Kind: "timeout", ExpiresAt: now.Add(time.Hour), LiftedAt: now}, false},
+		{store.Punishment{Kind: "ban"}, true},
+		{store.Punishment{Kind: "ban", RevokedAt: now}, false},
+		{store.Punishment{Kind: "ban", Source: store.HistorySourcePrefix + "x"}, false},
+		{store.Punishment{Kind: "warn", ExpiresAt: now.Add(time.Hour)}, false},
+	}
+	for _, c := range cases {
+		if got := liftable(&c.p, now); got != c.want {
+			t.Errorf("%+v：%v，应为 %v", c.p, got, c.want)
 		}
-		list = append(list, p)
-	}
-	ids := revocableIDs(list, maxRevokeButtons)
-	want := []int64{20, 19, 17, 16, 14, 13, 11, 10, 8, 7}
-	if !slices.Equal(ids, want) {
-		t.Fatalf("可撤销的记录 %v，应为 %v", ids, want)
-	}
-	rows := revokeRows(ids)
-	if len(rows) != 2 {
-		t.Fatalf("应为 2 行，实际 %d", len(rows))
-	}
-	for _, r := range rows {
-		btns := r.(discordgo.ActionsRow).Components
-		if len(btns) != 5 {
-			t.Fatalf("每行 5 个按钮，实际 %d", len(btns))
-		}
-		for _, b := range btns {
-			btn := b.(discordgo.Button)
-			op, pid, ok := parseRevokeID(btn.CustomID)
-			if !ok || op != "b" || !strings.HasSuffix(btn.Label, " "+strconv.FormatInt(pid, 10)) {
-				t.Fatalf("按钮不对：%+v", btn)
-			}
-		}
-	}
-	if len(revokeRows(revocableIDs(list[:3], maxRevokeButtons))) != 1 || revokeRows(nil) != nil {
-		t.Fatal("少于 5 条应为 1 行，没有就不加行")
 	}
 }
 
-// /处罚 并进了 /管理 处罚：右键用户一条、消息一条，再加 /查记录。
+// /处罚 并进了 /管理 处罚：右键用户一条、消息一条，再加 /查记录、/解封 和 /答疑组禁言。
 func TestCommands(t *testing.T) {
 	cmds := New().Commands()
-	if len(cmds) != 3 || cmds[0].Type != discordgo.UserApplicationCommand || cmds[1].Type != discordgo.MessageApplicationCommand || cmds[2].Name != cmdRecords {
-		t.Fatalf("应为右键用户、右键消息、/查记录：%+v", cmds)
+	// /答疑组永封 暂不注册。
+	if len(cmds) != 5 || cmds[0].Type != discordgo.UserApplicationCommand || cmds[1].Type != discordgo.MessageApplicationCommand || cmds[2].Name != cmdRecords || cmds[3].Name != cmdUnban || cmds[4].Name != cmdQAMute {
+		t.Fatalf("应为右键用户、右键消息、/查记录、/解封、/答疑组禁言：%+v", cmds)
 	}
 }

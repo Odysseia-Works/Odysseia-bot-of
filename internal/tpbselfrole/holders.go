@@ -12,7 +12,7 @@ import (
 )
 
 // ImportHolders 把切换当天 Discord 上实际持有某些身份组的人登记成现任（source=holders），
-// 任期从 now 算。用于别的 bot 发出去、TPB 里没有记录的现任，让他们也进入留任问询和轮换。
+// 任期从 now 算。用于别的 bot 发出去、TPB 里没有记录的现任，让他们也进入留任问询。
 // CSV 每行：身份组ID,成员ID（第一行是表头可以有；不是数字的行跳过）。roles 不空时只登记这些组。
 // 已经有现任记录的（比如 TPB 导入的）不重复写。返回新登记的条数。
 func ImportHolders(ctx context.Context, r io.Reader, guildID string, roles map[string]bool, st *store.Store, now time.Time) (int, error) {
