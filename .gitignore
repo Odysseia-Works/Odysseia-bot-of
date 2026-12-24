@@ -1,0 +1,9 @@
+/data/
+*.db
+*.db-*
+config/config.yaml
+.env
+/odysseia-bot
+dist/
+.claude/
+dump.rdb

@@ -1,0 +1,58 @@
+# 归档实例（instance: archive）的配置示例：用一个单独的 bot 账号负责各服务器的自动归档、子区清理。
+# 所有 ID 都是占位，换成自己服务器的再用。放到 /etc/odysseia-bot/instances/archive.yaml，
+# token 用 `sudo deploy/set-token.sh archive` 填，服务 `systemctl enable --now odysseia-bot@archive`。
+# 这个示例：主服 不活跃 7 天归档 + 全服目标 900；分服 不活跃 7 天归档 + 全服目标 800；没有黑名单、没有单频道上限。
+# 新帖保护、优先频道、回顶消息没开（需要时加配置就行，字段见 internal/config/archive_extra.go）。
+instance: archive
+modules: [archive, threadclean]
+
+aliases:
+  owner: "200000000000000002"
+
+guilds:
+  - key: main
+    id: "200000000000000004"
+    primary: true
+    channels:
+      log: "200000000000000023"
+  - key: card
+    id: "200000000000000051"
+    channels:
+      log: "200000000000000084"
+
+super_users: [owner]
+
+archive:
+  enabled: true
+  interval: 15m           # 多久检查一次
+  inactive_after: 7d      # 多久没新消息就归档
+  max_active: 900         # 全服活跃帖目标（Discord 上限 1000）
+  # 触发线（缓冲）：活跃帖超过触发线才挤，一次挤回 max_active，
+  # 免得一过上限就每轮挤掉当天还活跃的帖子。不写或不大于 max_active＝没有缓冲。要小于 1000。
+  trigger_active: 950
+  keepalive_message: true       # 置顶帖保活时发一条消息再删；false＝只做一次不改内容的编辑
+  pinned_keepalive: 48h         # 置顶帖多久保活一次，免得被自动归档
+  startup_channel: "200000000000000023"   # 启动时发「已启动」的频道；不写＝不发
+  dry_run: true   # 先只出报告不动手，看过报告再改成 false
+  # 置顶帖发言管理：置顶帖里，帖主、管理员、roles、users 以外的人发言会被删掉（两个服务器共用）
+  pinned_moderation:
+    enabled: true
+    roles: ["200000000000000030"]
+    users: ["200000000000000069", "200000000000000059", "200000000000000003"]
+  # 按服务器覆盖上面的设置（key 对应 guilds 里的 key）
+  guilds:
+    main:
+      report_channel: "200000000000000023"
+    card:
+      report_channel: "200000000000000084"
+      max_active: 800
+      trigger_active: 900
+
+# 子区清理：帖主用 /子区清理 手动清理不活跃成员。
+# auto: true 时，子区成员数到 trigger 自动清到 target（Discord 子区成员上限 1000）。
+# 如果有别的 bot 也在做自动清理，保持 auto: false，免得两边抢着清。
+thread_clean:
+  enabled: true
+  auto: false
+  trigger: 999
+  target: 950
