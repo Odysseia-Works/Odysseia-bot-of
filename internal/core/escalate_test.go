@@ -24,7 +24,7 @@ func TestEscalate(t *testing.T) {
 		{&Action{Kind: "ban_batch", Extra: map[string]string{"delete_days": "7"}}, 3},
 		{&Action{Kind: "ban", Extra: map[string]string{"delete_days": "0"}}, 0},
 		{&Action{Kind: "ban"}, 0},
-		{&Action{Kind: "purge", Extra: map[string]string{"all_guild": "1"}}, 3},
+		{&Action{Kind: "purge", Extra: map[string]string{"all_guild": "1"}}, 0},
 		{&Action{Kind: "purge", Extra: map[string]string{ExtraWidePurge: "1"}}, 3},
 		{&Action{Kind: "purge", Extra: map[string]string{}}, 0},
 		{&Action{Kind: "timeout", Extra: map[string]string{"delete_days": "1"}}, 0},
@@ -47,16 +47,60 @@ func TestEscalate(t *testing.T) {
 	// 能力表本来要的人更多就照能力表
 	d := policy.Decision{Allowed: true, Approval: policy.Second}
 	d.Rule.Approvals = 5
-	escalate(cfg, &Action{Kind: "purge", Extra: map[string]string{"all_guild": "1"}}, &d)
+	escalate(cfg, &Action{Kind: "purge", Extra: map[string]string{ExtraWidePurge: "1"}}, &d)
 	if d.Rule.Approvals != 5 {
 		t.Errorf("被改小了：%d", d.Rule.Approvals)
 	}
 }
 
+// 单个封禁写 0：删消息也只要本人确认；批量永封单独写了 3 就照旧要 3 位。
+func TestEscalateBanFreeBatchKept(t *testing.T) {
+	cfg := &config.Config{Approval: config.Approval{Approvers: []string{"m"},
+		Escalate: map[string]int{"ban_delete_messages": 0, "ban_batch_delete_messages": 3}}}
+	del := map[string]string{"delete_days": "7"}
+	d := policy.Decision{Allowed: true, Approval: policy.Confirm}
+	escalate(cfg, &Action{Kind: "ban", Extra: del}, &d)
+	if d.Approval != policy.Confirm || d.Rule.Approvals != 0 {
+		t.Errorf("单个封禁不该加人：%+v", d)
+	}
+	d = policy.Decision{Allowed: true, Approval: policy.Confirm}
+	escalate(cfg, &Action{Kind: "ban_batch", Extra: del}, &d)
+	if d.Approval != policy.Second || d.Rule.Approvals != 3 {
+		t.Errorf("批量永封应要 3 位：%+v", d)
+	}
+}
+
+// 三种处罚都写 0：批量永封、踢出时删消息也只要本人确认。
+func TestEscalatePunishDeleteFree(t *testing.T) {
+	cfg := &config.Config{Approval: config.Approval{Approvers: []string{"m"},
+		Escalate: map[string]int{"ban_delete_messages": 0, "ban_batch_delete_messages": 0, "kick_delete_messages": 0}}}
+	for _, kind := range []string{"ban", "ban_batch", "kick"} {
+		for _, days := range []string{"1", "7"} {
+			d := policy.Decision{Allowed: true, Approval: policy.Confirm}
+			escalate(cfg, &Action{Kind: kind, Extra: map[string]string{"delete_days": days}}, &d)
+			if d.Approval != policy.Confirm || d.Rule.Approvals != 0 {
+				t.Errorf("%s 删 %s 天不该加人：%+v", kind, days, d)
+			}
+		}
+	}
+}
+
+// 冲水写 0：删到一个月以前（含全服）也只要本人确认。
+func TestEscalatePurgeFree(t *testing.T) {
+	cfg := &config.Config{Approval: config.Approval{Approvers: []string{"1"}, Escalate: map[string]int{"purge_all_guild": 0}}}
+	for _, extra := range []map[string]string{{ExtraWidePurge: "1"}, {ExtraWidePurge: "1", "all_guild": "1"}} {
+		d := policy.Decision{Allowed: true, Approval: policy.Confirm}
+		escalate(cfg, &Action{Kind: "purge", Extra: extra}, &d)
+		if d.Approval != policy.Confirm || d.Rule.Approvals != 0 {
+			t.Errorf("%v 本人确认就行：%+v", extra, d)
+		}
+	}
+}
+
 // config.EscalateActions（启动时用来提醒 approval.escalate 漏写）里的每个动作，在触发条件下都要落进表里写的情形；
-// 没选删消息、不是全服范围时不算。
+// 没选删消息、冲水没删到一个月以前时不算。
 func TestEscalateActionsMatch(t *testing.T) {
-	trigger := map[string]string{"delete_days": "1", "all_guild": "1"}
+	trigger := map[string]string{"delete_days": "1", ExtraWidePurge: "1"}
 	for kind, want := range config.EscalateActions {
 		if _, ok := config.EscalateKeys[want]; !ok {
 			t.Errorf("%s 对应的情形 %q 不在 config.EscalateKeys 里", kind, want)

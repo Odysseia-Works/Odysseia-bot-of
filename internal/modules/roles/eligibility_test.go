@@ -19,7 +19,7 @@ func names(id string) string {
 }
 
 func TestMsgNotEligible(t *testing.T) {
-	if got := msgNotEligible("答疑区志愿者", []string{"a", "b"}); got != "❌ **答疑区志愿者**：现在还不能申请，因为：a； b" {
+	if got := msgNotEligible("答疑区志愿者", []string{"a", "b"}); got != "❌ **答疑区志愿者**: 申请失败，原因：a； b" {
 		t.Fatal(got)
 	}
 }
@@ -31,7 +31,7 @@ func TestVacancyAndTexts(t *testing.T) {
 	if vacancy(10, 8, 1) != 1 || vacancy(10, 8, 2) != 0 || vacancy(10, 12, 0) != 0 {
 		t.Fatal("名额算错")
 	}
-	if got := msgFull("类脑记者", 8, 10, 2); got != "❌ **类脑记者**：人满了（现任 8/10，待审核 2），等有空位再来吧。" {
+	if got := msgFull("类脑记者", 8, 10, 2); got != "❌ **类脑记者**: 当前已满员（现任 8/10，待审核 2），暂无空缺，无法申请。" {
 		t.Fatal(got)
 	}
 	cases := map[time.Duration]string{
@@ -49,14 +49,14 @@ func TestVacancyAndTexts(t *testing.T) {
 			t.Errorf("remainText(%v)=%q，应该是 %q", d, got, want)
 		}
 	}
-	if got := msgCooldown("蛙人", 49*time.Hour); !strings.Contains(got, "现在在冷却期，还有 2天1小时 结束") {
+	if got := msgCooldown("蛙人", 49*time.Hour); !strings.Contains(got, "已进入冷却期，还有 2天1小时 结束") {
 		t.Fatal(got)
 	}
 }
 
 func TestDMTemplates(t *testing.T) {
 	// 默认模板
-	if got := dmApprovedText(nil, "风纪委员", "", "u1"); got != "🎉 好消息！你申请的 **风纪委员** 身份组审核通过了。" {
+	if got := dmApprovedText(nil, "风纪委员", "", "u1"); got != "🎉 恭喜！您申请的身份组 **风纪委员** 已通过社区审核。" {
 		t.Fatal(got)
 	}
 	// 自定义模板 + 变量
@@ -66,7 +66,7 @@ func TestDMTemplates(t *testing.T) {
 	}
 	// 被拒：默认模板 + 匿名理由 + 冷却提示
 	got := dmRejectedText(rule, "赛事委员", "", "u1", []string{"不活跃"})
-	for _, want := range []string{"抱歉，你申请的 **赛事委员** 身份组这次没有通过社区审核。", "反对理由（匿名）：\n• 不活跃", "提醒：接下来 **3** 天是冷却期，这段时间不能再申请这个身份组。"} {
+	for _, want := range []string{"很遗憾，您申请的身份组 **赛事委员** 未能通过社区审核。", "匿名拒绝理由：\n• 不活跃", "提示：您已进入 **3** 天冷却期，期间无法再次申请此身份组。"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("缺少 %q：%s", want, got)
 		}
@@ -112,7 +112,7 @@ func TestChoiceVacancyAndDescription(t *testing.T) {
 	if n := len([]rune(opts[1].Description)); n > 100 || !strings.HasSuffix(opts[1].Description, "（空缺12）") {
 		t.Fatalf("长说明要截到 100 字以内并保留名额：%d %q", n, opts[1].Description)
 	}
-	if opts[2].Description != "要经社区审核" {
+	if opts[2].Description != "需通过社区审核" {
 		t.Fatalf("没写说明用默认提示：%q", opts[2].Description)
 	}
 }

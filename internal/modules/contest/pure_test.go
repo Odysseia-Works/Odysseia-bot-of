@@ -201,7 +201,7 @@ func TestRecentAndEntry(t *testing.T) {
 		t.Error("listLines 空")
 	}
 	ent, comps := submissionEntry("123", true)
-	if !strings.Contains(ent.Description, "其他服务器的作品") {
+	if !strings.Contains(ent.Description, "外部服务器的作品") {
 		t.Error("外部投稿说明")
 	}
 	b := comps[0].(discordgo.ActionsRow).Components[0].(discordgo.Button)
@@ -241,7 +241,7 @@ func TestPickIDAndView(t *testing.T) {
 	}
 	ps := &pickState{targets: mems, page: 5, selected: map[string]bool{"0": true}}
 	e, comps := pickView(ps, "revoke", "c")
-	if ps.page != 2 || !strings.Contains(e.Footer.Text, "选了 1 人 · 第 2 / 2 页") {
+	if ps.page != 2 || !strings.Contains(e.Footer.Text, "已选择: 1 人 | 第 2 / 2 页") {
 		t.Errorf("页码夹到范围内：%d %q", ps.page, e.Footer.Text)
 	}
 	sel := comps[0].(discordgo.ActionsRow).Components[0].(discordgo.SelectMenu)

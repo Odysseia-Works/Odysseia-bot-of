@@ -27,11 +27,9 @@ import (
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/stats"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/summary"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/system"
-	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/threadclean"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/threads"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/ticket"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/titleguard"
-	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/verify"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/voting"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/modules/wishboard"
 )
@@ -53,14 +51,12 @@ func All(cfg *config.Config) []core.Module {
 		voting.New(),
 		botmsg.New(),
 		stats.New(),
-		verify.New(),
 		invite.New(),
 		invitelog.New(), // 进服、退服播报（谁邀请的、用的哪个链接）
 		summary.New(),   // /总结：频道 AI 总结
 		autodelete.New(),
 		selfmod.New(),
 		midtier.New(),
-		threadclean.New(),
 		contest.New(),
 		forumtitle.New(),
 		rotation.New(),

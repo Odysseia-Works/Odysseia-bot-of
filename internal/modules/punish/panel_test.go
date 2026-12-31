@@ -3,6 +3,7 @@ package punish
 import (
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,6 +48,28 @@ func TestParseUserID(t *testing.T) {
 		if got := parseUserID(in); got != want {
 			t.Errorf("%q → %q，应为 %q", in, got, want)
 		}
+	}
+}
+
+// 删消息要几位同意的说明跟着配置走。
+func TestDeleteHints(t *testing.T) {
+	h := deleteHints(&config.Approval{Escalate: map[string]int{"ban_delete_messages": 0, "kick_delete_messages": 3}})
+	if _, ok := h[kindBanDel7]; ok || h[kindKickDel7] != "移出服务器并删最近 7 天消息，不封禁（要 3 位别的管理同意）" {
+		t.Errorf("说明要跟配置走：%v", h)
+	}
+	if h := deleteHints(&config.Approval{Escalate: map[string]int{"ban_delete_messages": 0, "kick_delete_messages": 0}}); len(h) != 0 {
+		t.Errorf("都写 0 时说明里不该再提要别的管理同意：%v", h)
+	}
+}
+
+// 批量永封表单的删消息那一格要提前写明几位同意，不超过 Discord 标题的 45 字。
+func TestBatchDeleteLabel(t *testing.T) {
+	got := batchDeleteLabel(&config.Approval{Escalate: map[string]int{"ban_delete_messages": 0, "ban_batch_delete_messages": 3}})
+	if !strings.Contains(got, "要 3 位别的管理同意") || len([]rune(got)) > 45 {
+		t.Errorf("标题：%q（%d 字）", got, len([]rune(got)))
+	}
+	if got := batchDeleteLabel(&config.Approval{Escalate: map[string]int{"ban_batch_delete_messages": 0}}); strings.Contains(got, "同意") {
+		t.Errorf("不用加人时不该写：%q", got)
 	}
 }
 
@@ -167,11 +190,10 @@ func TestRecordButtons(t *testing.T) {
 	}
 }
 
-// /处罚 并进了 /管理 处罚：右键用户一条、消息一条，再加 /查记录、/解封 和 /答疑组禁言。
+// /处罚 并进了 /管理 处罚：右键用户一条、消息一条，再加 /查记录、/解封。
 func TestCommands(t *testing.T) {
 	cmds := New().Commands()
-	// /答疑组永封 暂不注册。
-	if len(cmds) != 5 || cmds[0].Type != discordgo.UserApplicationCommand || cmds[1].Type != discordgo.MessageApplicationCommand || cmds[2].Name != cmdRecords || cmds[3].Name != cmdUnban || cmds[4].Name != cmdQAMute {
-		t.Fatalf("应为右键用户、右键消息、/查记录、/解封、/答疑组禁言：%+v", cmds)
+	if len(cmds) != 4 || cmds[0].Type != discordgo.UserApplicationCommand || cmds[1].Type != discordgo.MessageApplicationCommand || cmds[2].Name != cmdRecords || cmds[3].Name != cmdUnban {
+		t.Fatalf("应为右键用户、右键消息、/查记录、/解封：%+v", cmds)
 	}
 }

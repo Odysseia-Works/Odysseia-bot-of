@@ -32,13 +32,13 @@ const (
 
 // 没有权限时的提示
 const (
-	msgPermDenied        = "❌ 你没有权限做这个操作。"
-	msgAdminDenied       = "❌ **没有权限**\n\n这条指令只有管理员能用。"
-	msgReviewDenied      = "❌ **没有权限**\n\n审核赛事申请只限管理员和赛事审核员。"
-	msgRoleBindDenied    = "❌ **没有权限**\n\n绑定赛事身份组只限管理员和赛事审核员。"
-	msgRoleManageDenied  = "❌ **没有权限**\n\n管理比赛身份组只限赛事申请人、审核员和管理员。"
-	msgManageDenied      = "❌ **没有权限**\n\n管理这个赛事频道只限赛事申请人和管理员。"
-	msgNotContestChannel = "❌ 这条指令要在赛事频道里用。"
+	msgPermDenied        = "❌ 您没有权限执行此操作。"
+	msgAdminDenied       = "❌ **权限不足**\n\n只有管理员才能使用此命令。"
+	msgReviewDenied      = "❌ **权限不足**\n\n您没有权限审核赛事申请。只有管理员和赛事审核员可以进行审核操作。"
+	msgRoleBindDenied    = "❌ **权限不足**\n\n您没有权限绑定赛事身份组。只有管理员和赛事审核员可以进行绑定操作。"
+	msgRoleManageDenied  = "❌ **权限不足**\n\n您没有权限管理比赛身份组。只有赛事申请人、审核员和管理员可以管理赛事。"
+	msgManageDenied      = "❌ **权限不足**\n\n您没有权限管理此赛事频道。只有赛事申请人和管理员可以管理赛事。"
+	msgNotContestChannel = "❌ 此指令只能在赛事频道中使用。"
 )
 
 // subject 点按钮、用指令的人现在的身份组（交互里带的就是实时的）。

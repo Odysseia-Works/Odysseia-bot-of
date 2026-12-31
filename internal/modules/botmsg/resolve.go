@@ -85,7 +85,7 @@ var (
 	decRe  = regexp.MustCompile(`^\d{1,8}$`)
 )
 
-var errColor = errors.New("❌ 颜色看不懂，填十六进制色值（例如 `#5865F2`），或者空着。")
+var errColor = errors.New("❌ 颜色格式不正确，请填写十六进制色值（如 `#5865F2`）或留空。")
 
 // parseColor 解析色条颜色。留空返回 set=false。
 func parseColor(input string) (color int, set bool, err error) {
@@ -206,10 +206,10 @@ func (f embedForm) validate() (color int, set bool, err error) {
 		return 0, false, err
 	}
 	if f.Image != "" && !httpRe.MatchString(f.Image) {
-		return 0, false, errors.New("❌ 图片链接要以 `http://` 或 `https://` 开头。")
+		return 0, false, errors.New("❌ 图片链接必须以 `http://` 或 `https://` 开头。")
 	}
 	if utf8.RuneCountInString(f.Description) > limitEmbedDesc {
-		return 0, false, fmt.Errorf("❌ 正文最多 %d 字。", limitEmbedDesc)
+		return 0, false, fmt.Errorf("❌ 描述超过 %d 字上限。", limitEmbedDesc)
 	}
 	return color, set, nil
 }
@@ -217,7 +217,7 @@ func (f embedForm) validate() (color int, set bool, err error) {
 // build 用表单内容做一张新卡片（发送、发帖用）。
 func (f embedForm) build() (*discordgo.MessageEmbed, error) {
 	if f.Title == "" && f.Description == "" && f.Image == "" {
-		return nil, errors.New("❌ 标题、正文、图片至少填一样，不然卡片是空的。")
+		return nil, errors.New("❌ 标题、描述、图片至少要填一项，否则卡片是空的。")
 	}
 	color, _, err := f.validate()
 	if err != nil {
@@ -274,9 +274,9 @@ func resolveTags(forum *discordgo.Channel, input string) ([]string, error) {
 	if len(raw) == 0 {
 		if forum.Flags&discordgo.ChannelFlagRequireTag != 0 {
 			if list == "" {
-				list = "（这个论坛没有能用的标签，请管理员看看论坛设置）"
+				list = "（该论坛没有可用标签，请联系管理员检查论坛设置）"
 			}
-			return nil, fmt.Errorf("❌ <#%s> 的帖子至少要带一个标签。\n能用的标签：%s", forum.ID, list)
+			return nil, fmt.Errorf("❌ <#%s> 要求每个帖子至少有一个标签。\n可用标签：%s", forum.ID, list)
 		}
 		return nil, nil
 	}
@@ -303,58 +303,14 @@ func resolveTags(forum *discordgo.Channel, input string) ([]string, error) {
 	}
 	if len(unknown) > 0 {
 		if list == "" {
-			list = "（这个论坛没有能用的标签）"
+			list = "（该论坛没有可用标签）"
 		}
-		return nil, fmt.Errorf("❌ 没有这些标签：%s\n能用的标签：%s", strings.Join(unknown, "、"), list)
+		return nil, fmt.Errorf("❌ 找不到标签：%s\n可用标签：%s", strings.Join(unknown, "、"), list)
 	}
 	if len(ids) > limitTags {
-		return nil, fmt.Errorf("❌ 一个帖子最多 %d 个标签。", limitTags)
+		return nil, fmt.Errorf("❌ 一个帖子最多只能有 %d 个标签。", limitTags)
 	}
 	return ids, nil
-}
-
-// canView 按 Discord 的规则算一个成员看不看得到频道（帖子传它的上级频道）。
-// 身份组必须是实时的。服务器所有者和管理员都看得到。
-func canView(g *discordgo.Guild, ch *discordgo.Channel, userID string, roles []string) bool {
-	if userID == g.OwnerID {
-		return true
-	}
-	has := func(id string) bool {
-		for _, r := range roles {
-			if r == id {
-				return true
-			}
-		}
-		return false
-	}
-	var perms int64
-	for _, r := range g.Roles {
-		if r.ID == g.ID || has(r.ID) {
-			perms |= r.Permissions
-		}
-	}
-	if perms&discordgo.PermissionAdministrator != 0 {
-		return true
-	}
-	var allow, deny int64
-	for _, ow := range ch.PermissionOverwrites {
-		if ow.Type == discordgo.PermissionOverwriteTypeRole && ow.ID == g.ID {
-			perms = perms&^ow.Deny | ow.Allow
-		}
-	}
-	for _, ow := range ch.PermissionOverwrites {
-		if ow.Type == discordgo.PermissionOverwriteTypeRole && ow.ID != g.ID && has(ow.ID) {
-			deny |= ow.Deny
-			allow |= ow.Allow
-		}
-	}
-	perms = perms&^deny | allow
-	for _, ow := range ch.PermissionOverwrites {
-		if ow.Type == discordgo.PermissionOverwriteTypeMember && ow.ID == userID {
-			perms = perms&^ow.Deny | ow.Allow
-		}
-	}
-	return perms&discordgo.PermissionViewChannel != 0
 }
 
 func messageLink(guildID, channelID, messageID string) string {

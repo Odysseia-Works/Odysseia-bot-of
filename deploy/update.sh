@@ -156,11 +156,11 @@ for db in "$DATA"/*.db; do
   install -m 600 -o root -g root "$work/$name.db" "$BACKUPS/$name-$ts.db"
   rm -f "$work/$name.db"
 done
-# 部署前的备份只留最近 30 份（每个库分开算）；定时备份另见 odysseia-bot-backup.timer
+# 部署前的备份没有加密，只留最近 3 份（每个库分开算）；定时备份另见 odysseia-bot-backup.timer
 for db in "$DATA"/*.db; do
   [ -e "$db" ] || continue
   name=$(basename "$db" .db)
-  { ls -1t "$BACKUPS/$name"-[0-9]*.db 2>/dev/null || true; } | tail -n +31 | xargs -r rm -f
+  { ls -1t "$BACKUPS/$name"-[0-9]*.db 2>/dev/null || true; } | tail -n +4 | xargs -r rm -f
 done
 
 # ---- 替换程序、重启 ----

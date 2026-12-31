@@ -119,7 +119,7 @@ func handleRequest(ctx context.Context, rt *core.Runtime, i *discordgo.Interacti
 
 	maxAge := sub.InviteMaxAge.D()
 	inv, err := rt.S.ChannelInviteCreate(sub.InviteChannel, discordgo.Invite{MaxAge: int(maxAge / time.Second), MaxUses: 1, Unique: true},
-		discordgo.WithContext(ctx), core.AuditReason(fmt.Sprintf("受控邀请：%s（%s）申请", i.Member.User.String(), uid)))
+		discordgo.WithContext(ctx), core.AuditReason(fmt.Sprintf("受控邀请 - 申请人: %s (%s)", i.Member.User.String(), uid)))
 	if err != nil {
 		rt.Log.Warn("创建受控邀请码失败", "sub", subID, "err", err)
 		say(msgCreateFailed(core.ExplainError(err)))
@@ -130,7 +130,7 @@ func handleRequest(ctx context.Context, rt *core.Runtime, i *discordgo.Interacti
 		CreatedAt: now, ExpiresAt: now.Add(maxAge)}
 	if err := s.insertRequest(ctx, r); err != nil {
 		// 并发冲突：回收刚建的码，给他看已有的那个
-		_, _ = rt.S.InviteDelete(inv.Code, core.AuditReason("受控邀请：同时申请了两次，收回多出来的码"))
+		_, _ = rt.S.InviteDelete(inv.Code, core.AuditReason("受控邀请: 并发冲突，回收重复邀请码"))
 		if errors.Is(err, errActiveExists) {
 			if old, _ := s.activeByOwner(ctx, ci.MainGuild, subID, uid); old != nil {
 				say(msgExisting(old))
@@ -146,5 +146,5 @@ func handleRequest(ctx context.Context, rt *core.Runtime, i *discordgo.Interacti
 	_ = rt.Store.Log(ctx, a.ID, uid, "invite_created", map[string]any{"sub": subID, "code": inv.Code, "request": r.ID})
 	subName := guildName(rt, subID)
 	editEmbeds(rt, i, []*discordgo.MessageEmbed{createdEmbed(subName, r.URL, r.ExpiresAt)})
-	sendLog(rt, ci.MainGuild, sub, fmt.Sprintf("📋 **有人领了邀请码**\n成员：<@%s>\n分服：%s\n邀请码：`%s`\n到期：%s", uid, subName, inv.Code, ts(r.ExpiresAt)))
+	sendLog(rt, ci.MainGuild, sub, fmt.Sprintf("📋 **邀请码申请**\n用户: <@%s>\n分服: %s\n邀请码: `%s`\n过期: %s", uid, subName, inv.Code, ts(r.ExpiresAt)))
 }

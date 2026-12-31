@@ -119,7 +119,11 @@ func TestWidePurge(t *testing.T) {
 	}{
 		{"一个频道最近 24 小时", purgeParams{Channels: []string{"1"}, After: now.Add(-day)}, false},
 		{"五个频道最近 30 天", purgeParams{Channels: []string{"1", "2", "3", "4", "5"}, After: now.Add(-30 * day)}, false},
-		{"六个频道", purgeParams{Channels: []string{"1", "2", "3", "4", "5", "6"}, After: now.Add(-time.Hour)}, true},
+		{"六个频道最近 30 天", purgeParams{Channels: []string{"1", "2", "3", "4", "5", "6"}, After: now.Add(-30 * day)}, false},
+		{"全服务器最近 30 天", purgeParams{AllGuild: true, After: now.Add(-30 * day)}, false},
+		{"全服务器全部历史", purgeParams{AllGuild: true}, true},
+		{"刚好 31 天", purgeParams{Channels: []string{"1"}, After: now.Add(-31 * day)}, false},
+		{"自定义起点在 32 天前", purgeParams{Channels: []string{"1"}, After: now.Add(-32 * day)}, true},
 		{"全部历史", purgeParams{Channels: []string{"1"}}, true},
 		{"早于七天前", purgeParams{Channels: []string{"1"}, Before: now.Add(-7 * day)}, true},
 		{"自定义起点在一年前", purgeParams{Channels: []string{"1"}, After: now.Add(-365 * day)}, true},
@@ -148,7 +152,7 @@ func TestSelfOnlyPurgeNotWide(t *testing.T) {
 	if w, _ := wide(nil, false); w != "1" {
 		t.Error("没选人（所有人）要算大范围")
 	}
-	if _, g := wide([]string{"100000000000000021"}, true); g != "1" {
-		t.Error("只删自己但勾了全服务器，照旧按全服算")
+	if w, g := wide([]string{"100000000000000021"}, true); w != "1" || g != "1" {
+		t.Error("只删自己但勾了全服务器，全部历史照旧要别的管理同意")
 	}
 }

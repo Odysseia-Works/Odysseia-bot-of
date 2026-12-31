@@ -25,6 +25,8 @@ type Runtime struct {
 	mu      sync.Mutex
 	members map[string]memberCacheEntry
 
+	approvalMoved sync.Map // 服务器 ID → 审批频道换到哪了，见 MoveApproval
+
 	deferred sync.Map // 已经回过「处理中」的交互 ID
 
 	denied *deniedGate // 拒绝日志合并（同一人同一种操作 5 分钟一条）

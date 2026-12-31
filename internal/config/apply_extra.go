@@ -121,6 +121,9 @@ func (c *Config) resolveApplyExtra(r *RoleApply, errs *[]string, where string) {
 // ApplyTerm 是任期：每 AskEvery 私信本人「留任 / 卸任」。点留任从点击时重新计期，不回复照旧留任，不会自动卸任。
 type ApplyTerm struct {
 	AskEvery Duration `yaml:"ask_every"`
+	// HandledBy 留任改由谁来问（别的 bot 的名字）。写了就不再私信，已经发出去的按钮点了只提示、不改状态；
+	// 现任记录照旧。删掉就恢复由本 bot 问。
+	HandledBy string `yaml:"handled_by"`
 }
 
 // ApplyCreator 是作品条件（原 creator_review）：申请时填作品链接，来源要在白名单里、

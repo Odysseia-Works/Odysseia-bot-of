@@ -120,9 +120,9 @@ func TestEvaluateCreator(t *testing.T) {
 	if len(l) != 1 || !l[0].Later || !passed(l) || !hasLater(l) {
 		t.Fatalf("没提交作品时是待定，不挡提交按钮：%+v", l)
 	}
-	f.WorkDeny = "❌ **这次没有通过**\n\n帖子现在有 **3** 位"
+	f.WorkDeny = "❌ **审核未通过**\n\n您的帖子当前有 **3** 个"
 	l = evaluate("r", rule, f, names)
-	if passed(l) || l[0].Detail != "这次没有通过" {
+	if passed(l) || l[0].Detail != "审核未通过" {
 		t.Fatalf("作品没过：%+v", l)
 	}
 	f.WorkDeny, f.Work = "", &worksource.Work{Reactions: 6, Required: 5}

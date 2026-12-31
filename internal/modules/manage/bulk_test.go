@@ -27,14 +27,14 @@ func TestParseIDs(t *testing.T) {
 		t.Fatalf("去重不对：%v %d %v", ids, n, err)
 	}
 	for in, want := range map[string]string{
-		"   ":                     "你还没填用户 ID。",
-		idA + ",":                 "第 2 个不是有效的用户 ID",
-		idA + "，" + idB:           "第 1 个不是有效的用户 ID",
-		"12345":                   "第 1 个不是有效的用户 ID",
-		"99999999999999999999":    "第 1 个不是有效的用户 ID", // 超过 64 位
-		"<@" + idA + ">":          "第 1 个不是有效的用户 ID",
-		strings.Repeat("1", 6001): "最多 6000 个字符",
-		idA + "," + "0" + idB[1:]: "第 2 个不是有效的用户 ID",
+		"   ":                     "用户ID列表不能为空。",
+		idA + ",":                 "第 2 项不是合法的",
+		idA + "，" + idB:           "第 1 项不是合法的",
+		"12345":                   "第 1 项不是合法的",
+		"99999999999999999999":    "第 1 项不是合法的", // 超过 64 位
+		"<@" + idA + ">":          "第 1 项不是合法的",
+		strings.Repeat("1", 6001): "不能超过 6000 字符",
+		idA + "," + "0" + idB[1:]: "第 2 项不是合法的",
 	} {
 		if _, _, err := parseIDs(in); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%.30q：得到 %v，应含 %s", in, err, want)
@@ -44,7 +44,7 @@ func TestParseIDs(t *testing.T) {
 	for n := 0; n < 201; n++ {
 		many = append(many, "1000000000000000"+string(rune('0'+n/100))+string(rune('0'+n/10%10))+string(rune('0'+n%10)))
 	}
-	if _, _, err := parseIDs(strings.Join(many, ",")); err == nil || err.Error() != "去掉重复后还有 201 人，一次最多 200 人。" {
+	if _, _, err := parseIDs(strings.Join(many, ",")); err == nil || err.Error() != "去重后 201 人，单次最多 200 人。" {
 		t.Errorf("超过 200 人应拒绝：%v", err)
 	}
 	if ids, _, err := parseIDs(strings.Join(many[:200], ",")); err != nil || len(ids) != 200 {
@@ -60,7 +60,7 @@ func TestRoleProblem(t *testing.T) {
 		}
 		return r
 	}
-	reserved := map[string]string{"warned": "这是处罚用的警告身份组，不能批量操作。"}
+	reserved := map[string]string{"warned": "该身份组是处罚警告身份组，拒绝批量操作。"}
 	cases := []struct {
 		name             string
 		role             *discordgo.Role
@@ -68,13 +68,13 @@ func TestRoleProblem(t *testing.T) {
 		want             string
 	}{
 		{"正常", role(nil), 10, 10, ""},
-		{"不存在", nil, 10, 10, "找不到这个身份组。"},
-		{"everyone", role(func(r *discordgo.Role) { r.ID = "g" }), 10, 10, "不能对 @everyone 操作。"},
-		{"托管", role(func(r *discordgo.Role) { r.Managed = true }), 10, 10, "这是 Discord 托管的身份组，不能操作。"},
-		{"管理员", role(func(r *discordgo.Role) { r.Permissions = discordgo.PermissionAdministrator }), 10, 10, "这个身份组带管理员（Administrator）权限，不能操作。"},
-		{"警告组", role(func(r *discordgo.Role) { r.ID = "warned" }), 10, 10, "这是处罚用的警告身份组，不能批量操作。"},
-		{"不比操作者低", role(nil), 10, 5, "这个身份组不比你的最高身份组低，不能操作（服主也一样）。"},
-		{"不比 bot 低", role(nil), 5, 10, "这个身份组不比 bot 的最高身份组低，bot 改不了。"},
+		{"不存在", nil, 10, 10, "目标身份组不存在。"},
+		{"everyone", role(func(r *discordgo.Role) { r.ID = "g" }), 10, 10, "禁止操作 @everyone。"},
+		{"托管", role(func(r *discordgo.Role) { r.Managed = true }), 10, 10, "禁止操作 Discord 托管身份组。"},
+		{"管理员", role(func(r *discordgo.Role) { r.Permissions = discordgo.PermissionAdministrator }), 10, 10, "禁止操作拥有 Administrator 权限的身份组。"},
+		{"警告组", role(func(r *discordgo.Role) { r.ID = "warned" }), 10, 10, "该身份组是处罚警告身份组，拒绝批量操作。"},
+		{"不比操作者低", role(nil), 10, 5, "目标身份组高于或等于操作者最高身份组（所有者也不豁免）。"},
+		{"不比 bot 低", role(nil), 5, 10, "目标身份组高于或等于 Bot 最高身份组。"},
 	}
 	for _, c := range cases {
 		if got := roleProblem(c.role, "g", c.botTop, c.actorTop, reserved); got != c.want {
@@ -217,8 +217,8 @@ func TestBulkJobRun(t *testing.T) {
 		t.Errorf("只该改一个人：%v", env.changes)
 	}
 	sum := jobSummary(finished[0], rows)
-	for _, want := range []string{"任务 `job1` · 已结束", "添加 <@&role>", "共 4 人，成功 1 人（Discord 已确认）",
-		"跳过 2 人：本来就是这样 1，不在服务器 1", "失败 1 人，没执行 0 人", "不能动（对方的职务不比发起人低）：1"} {
+	for _, want := range []string{"任务 ID：`job1`；状态：已结束", "操作：添加；目标身份组：<@&role>", "总人数：4；成功（API 已确认）：1",
+		"跳过：2（已是目标状态 1，不在服务器 1）", "失败：1；未执行：0", "不能动（对方的职务不比发起人低）：1"} {
 		if !strings.Contains(sum, want) {
 			t.Errorf("结果文字缺少 %q：\n%s", want, sum)
 		}
@@ -314,7 +314,7 @@ func TestBulkJobErrors(t *testing.T) {
 		if cur.Status != jobStopped || cur.Reason != "write_forbidden" || got[idA] != rowFailed || got[idB] != rowPending {
 			t.Errorf("应停在第一个人：%+v %v", cur, got)
 		}
-		if !strings.Contains(jobSummary(cur, rows), "备注：没权限改身份组（权限或层级不够）") {
+		if !strings.Contains(jobSummary(cur, rows), "任务说明：身份组变更被拒绝（权限或层级）") {
 			t.Errorf("任务说明不对：\n%s", jobSummary(cur, rows))
 		}
 	})

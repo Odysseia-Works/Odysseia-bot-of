@@ -128,7 +128,7 @@ func describeViolations(in noticeInput) []string {
 		if same {
 			return base
 		}
-		return base + "（标题里写的是：" + strings.Join(words, "、") + "）"
+		return base + "（标题中的写法：" + strings.Join(words, "、") + "）"
 	}
 	for _, v := range in.Violations {
 		switch v.Rule {
@@ -136,30 +136,30 @@ func describeViolations(in noticeInput) []string {
 			for _, h := range v.Hits {
 				w := sourceWords([]StoredHit{h})[0]
 				if h.ReplaceTo != "" {
-					add(fmt.Sprintf("标题里的「%s」不能这么写，要改成「%s」", w, h.ReplaceTo))
+					add(fmt.Sprintf("标题含禁用写法「%s」，应改为「%s」", w, h.ReplaceTo))
 				} else {
-					add(fmt.Sprintf("标题里的「%s」不能这么写，要删掉", w))
+					add(fmt.Sprintf("标题含禁用写法「%s」，应予删除", w))
 				}
 			}
 		case engine.RuleW:
-			add(withWording("标题里同时写了互相冲突的分类 "+quoteList(v.Groups), v.Hits, v.Groups))
+			add(withWording("标题中同时出现互斥分类 "+quoteList(v.Groups), v.Hits, v.Groups))
 		case engine.RuleX:
 			if len(v.Groups) >= 2 {
-				add(withWording(fmt.Sprintf("标题里的分类「%s」和帖子挂的 TAG「%s」不能同时出现", v.Groups[0], v.Groups[1]), v.Hits, v.Groups[:1]))
+				add(withWording(fmt.Sprintf("标题所示分类「%s」与所挂 TAG「%s」不得并存", v.Groups[0], v.Groups[1]), v.Hits, v.Groups[:1]))
 			}
 		case engine.RuleG:
-			add("帖子同时挂了互相冲突的 TAG " + quoteList(v.Groups))
+			add("帖子同时挂载互斥 TAG " + quoteList(v.Groups))
 		}
 	}
 	return lines
 }
 
 var keepBasis = map[string]string{
-	engine.KeepAuthor:   "你自己选的",
-	engine.KeepTag:      "按帖子挂的 TAG",
-	engine.KeepPriority: "按社区分类的优先顺序",
-	engine.KeepRule:     "按分类规则定好的方向",
-	engine.KeepLLM:      "按标题的意思判断",
+	engine.KeepAuthor:   "由作者指定",
+	engine.KeepTag:      "依据帖子所挂 TAG",
+	engine.KeepPriority: "依据社区分类优先顺序",
+	engine.KeepRule:     "依据分类规则之既定方向",
+	engine.KeepLLM:      "依据标题语义判定",
 	engine.KeepNone:     "",
 }
 
@@ -170,9 +170,9 @@ func aiFooterLine(in noticeInput) string {
 		return ""
 	}
 	if in.Review != nil {
-		return "这次的修改方案用到了 AI 判断，也已经复核过一次。"
+		return "本帖的整改方案经过 AI 语义判定，并已复核过一次。"
 	}
-	return "这次的修改方案用到了 AI 判断。"
+	return "本帖的整改方案经过 AI 语义判定。"
 }
 
 func aiReviewState(in noticeInput) string {
@@ -196,19 +196,19 @@ func canRequestAIReview(in noticeInput) bool {
 func buildClosedContent(in noticeInput, r *noticeResolution) noticeContent {
 	released := r.Kind == "released"
 	line := aiFooterLine(in)
-	c := noticeContent{Title: "帖子分类检查 · 已结束", Description: "这个帖子的分类已经没问题了，检查结束。"}
+	c := noticeContent{Title: "帖子分类规范 · 已结束", Description: "本帖分类信息已符合规范，本次检查结束。"}
 	if released {
-		c.Title = "帖子分类检查 · 已撤销"
-		c.Description = "复核后决定**不用改了**，之前的修改通知作废。"
+		c.Title = "帖子分类规范 · 已撤销"
+		c.Description = "本帖经复核后**不作整改**，先前的整改通知作废。"
 	}
 	note := r.Note
 	if note == "" {
 		note = "—"
 	}
 	c.Fields = []noticeField{{"结论", note}}
-	c.Footer = "有疑问可以找管理组。"
+	c.Footer = "如有疑问，请联系管理组。"
 	if line != "" {
-		c.Footer = line + "\n有疑问可以找管理组。"
+		c.Footer = line + "\n如有疑问，请联系管理组。"
 	}
 	if aiTouched(in) {
 		c.Buttons = []noticeButton{{Label: "AI 判定依据", Style: "secondary", Who: "帖主 / 有「接警」权限的身份组"}}
@@ -232,22 +232,22 @@ func buildNoticeContent(in noticeInput) noticeContent {
 	if v == "" {
 		v = "—"
 	}
-	fields = append(fields, noticeField{"一、哪里有问题", v})
+	fields = append(fields, noticeField{"一、不符合规范之处", v})
 
 	// 2. 怎么改
 	var actions []string
 	if in.TitleChanged {
-		actions = append(actions, "标题改成：\n`"+in.NewTitle+"`")
+		actions = append(actions, "标题变更为：\n`"+in.NewTitle+"`")
 	}
 	if len(in.RemoveTagNames) > 0 {
-		actions = append(actions, "去掉 TAG："+strings.Join(in.RemoveTagNames, "、"))
+		actions = append(actions, "移除 TAG："+strings.Join(in.RemoveTagNames, "、"))
 	}
 	if len(in.AddTagNames) > 0 {
-		actions = append(actions, "加上 TAG："+strings.Join(in.AddTagNames, "、"))
+		actions = append(actions, "添加 TAG："+strings.Join(in.AddTagNames, "、"))
 	}
 	keepLine := ""
 	if in.KeepGroup != "" {
-		keepLine = "主分类保留 **" + in.KeepGroup + "**"
+		keepLine = "保留 **" + in.KeepGroup + "** 为主分类"
 		if b := keepBasis[in.KeepSource]; b != "" {
 			keepLine += "（" + b + "）"
 		}
@@ -267,28 +267,28 @@ func buildNoticeContent(in noticeInput) noticeContent {
 		if p == "" {
 			p = "—"
 		}
-		fields = append(fields, noticeField{"二、到期没改的话，bot 会这样改", p})
+		fields = append(fields, noticeField{"二、逾期后机器人的处理方式", p})
 	} else {
-		val := "这个帖子 bot 没法自动改，到期后会**交给管理组手动处理**。"
+		val := "本帖情况机器人不会自动修改，将于期限届满后**转交管理组人工处理**。"
 		if in.BlockedReason != "" {
-			val += "\n（因为：" + in.BlockedReason + "）"
+			val += "\n（原因：" + in.BlockedReason + "）"
 		}
 		if len(actions) > 0 {
-			val += "\n\n建议这样改：\n" + plan()
+			val += "\n\n建议的修改方向：\n" + plan()
 		}
-		fields = append(fields, noticeField{"二、怎么处理", val})
+		fields = append(fields, noticeField{"二、处理方式", val})
 	}
 
 	// 3. 期限
 	if in.Deadline > 0 {
 		ts := in.Deadline / 1000
-		tail := "请在这之前自己改好。到期还没改的话，会交给管理组处理。"
+		tail := "请在此之前自行修改。逾期未修改的，将转交管理组处理。"
 		if in.AutoFixable {
-			tail = "请在这之前自己改好。到期还没改的话，bot 会按上面的方式帮你改。"
+			tail = "请在此之前自行修改。逾期未修改的，机器人将按上述方式自动执行。"
 		}
-		fields = append(fields, noticeField{"三、期限", fmt.Sprintf("**<t:%d:f>**（<t:%d:R>）\n%s", ts, ts, tail)})
+		fields = append(fields, noticeField{"三、处理期限", fmt.Sprintf("**<t:%d:f>**（<t:%d:R>）\n%s", ts, ts, tail)})
 	} else {
-		fields = append(fields, noticeField{"三、期限", "倒计时暂停了，正在等管理组复核。"})
+		fields = append(fields, noticeField{"三、处理期限", "倒计时已暂停，等待管理组复核。"})
 	}
 
 	// 4. 为什么
@@ -304,26 +304,26 @@ func buildNoticeContent(in noticeInput) noticeContent {
 	}
 	var basis []string
 	if has(engine.RuleW, engine.RuleG) {
-		basis = append(basis, "一部作品不能同时标互相冲突的分类，标题里不行，TAG 里也不行。",
-			"如果作品真的有几条互相冲突的路线，请选主要的那条作为主分类，再加挂「多路线」。")
+		basis = append(basis, "同一作品不得声明互斥分类：标题内不可，TAG 内亦不可。",
+			"作品确有多条互斥路线的，应择主要路线作为主分类，另行加挂「多路线」。")
 	}
 	if has(engine.RuleX) {
-		basis = append(basis, "有些分类和某些 TAG 不能一起出现，碰到时按社区定好的顺序只留一个。")
+		basis = append(basis, "部分分类与特定 TAG 不得并存。二者相遇时，按社区既定顺序保留其一。")
 	}
 	if has(engine.RuleB) {
-		basis = append(basis, "有些写法有统一的标准说法，请改用标准写法。")
+		basis = append(basis, "部分写法已有规范的替代表述，应统一使用规范写法。")
 	}
 	if len(basis) == 0 {
-		basis = append(basis, "一部作品不能同时标互相冲突的分类：标题里不行，TAG 里不行，标题和 TAG 之间也不能矛盾。")
+		basis = append(basis, "同一作品不得声明互斥分类：标题内不可，TAG 内不可，标题与 TAG 之间亦不可矛盾。")
 	}
-	fields = append(fields, noticeField{"四、为什么", strings.Join(basis, "\n")})
+	fields = append(fields, noticeField{"四、规范依据", strings.Join(basis, "\n")})
 
-	desc := "你这个帖子的分类和社区规范对不上，麻烦照下面的说明改一下。"
+	desc := "本帖分类信息不符合社区规范，请按下列说明处理。"
 	if in.IsOldPost {
-		desc += "\n这是旧帖，所以期限给得长一些。"
+		desc += "\n本帖为旧帖，已相应延长处理期限。"
 	}
 	if canRequestAIReview(in) {
-		desc += "\n\n> 觉得判断错了的话，可以点「申请复核」，让 AI 再看一遍。"
+		desc += "\n\n> 如果认为判定有误，可以点击复核按钮调用 LLM 再次复核。"
 	}
 
 	var foot []string
@@ -332,17 +332,17 @@ func buildNoticeContent(in noticeInput) noticeContent {
 	}
 	switch {
 	case in.AwaitingHuman:
-		foot = append(foot, "已经申请人工复核，倒计时会一直暂停，请等管理组处理。")
+		foot = append(foot, "本帖已提请人工复核，倒计时保持暂停，请等待管理组处理。")
 	case aiReviewState(in) == "running":
-		foot = append(foot, "AI 正在复核，倒计时暂停中，请等复核结果。")
+		foot = append(foot, "AI 复核正在处理中，倒计时已暂停，请等待复核完成。")
 	case canRequestAIReview(in):
-		foot = append(foot, "申请复核后，倒计时会马上暂停。")
+		foot = append(foot, "提交复核后，倒计时将即时暂停。")
 	default:
-		foot = append(foot, "还有异议的话，可以点下面的按钮申请人工复核。")
+		foot = append(foot, "如仍有异议，可点击下方按钮提请人工复核。")
 	}
 
 	c := noticeContent{
-		Title:       "帖子分类检查 · 需要修改",
+		Title:       "帖子分类规范 · 整改通知",
 		Description: desc,
 		Fields:      fields,
 		Footer:      strings.Join(foot, "\n"),
@@ -379,26 +379,26 @@ func buildButtonList(in noticeInput) []noticeButton {
 func buildDoneMessage(titleChanged bool, newTitle string, removeTagNames, addTagNames []string) string {
 	var parts []string
 	if titleChanged {
-		parts = append(parts, "标题改成：`"+newTitle+"`")
+		parts = append(parts, "标题变更为：`"+newTitle+"`")
 	}
 	if len(removeTagNames) > 0 {
-		parts = append(parts, "去掉 TAG："+strings.Join(removeTagNames, "、"))
+		parts = append(parts, "移除 TAG："+strings.Join(removeTagNames, "、"))
 	}
 	if len(addTagNames) > 0 {
-		parts = append(parts, "加上 TAG："+strings.Join(addTagNames, "、"))
+		parts = append(parts, "添加 TAG："+strings.Join(addTagNames, "、"))
 	}
 	for i, p := range parts {
 		parts[i] = "· " + p
 	}
-	return "**帖子分类检查 · 已修改**\n" +
-		"期限到了，bot 已经帮你做了这些修改：\n" +
+	return "**帖子分类规范 · 整改完成**\n" +
+		"处理期限已届满，机器人已按规范完成下列整改：\n" +
 		strings.Join(parts, "\n") +
-		"\n对修改结果有意见的话，可以找管理组还原。"
+		"\n如对整改结果有异议，请联系管理组，可予还原。"
 }
 
 // buildResolvedMessage 复查发现已合规时回的那条
 func buildResolvedMessage() string {
-	return "**帖子分类检查 · 已结束**\n这个帖子的分类已经没问题了，检查结束。"
+	return "**帖子分类规范 · 检查结束**\n本帖分类信息已符合规范，本次检查结束。"
 }
 
 // resolutionOf 案子结了没有，结果是什么
@@ -409,13 +409,13 @@ func resolutionOf(c *Case) *noticeResolution {
 	switch c.State {
 	case stateExempt:
 		if c.AIReviewUpheld != nil && !*c.AIReviewUpheld {
-			return &noticeResolution{"released", "复核认为你的申诉有道理，这个帖子不用改了。"}
+			return &noticeResolution{"released", "复核认定申诉成立，本帖不作整改。"}
 		}
-		return &noticeResolution{"released", "管理组已经手动放行这个帖子。"}
+		return &noticeResolution{"released", "管理组已人工放行本帖。"}
 	case stateResolved:
-		return &noticeResolution{"resolved", "这个帖子的分类已经没问题了。"}
+		return &noticeResolution{"resolved", "本帖分类信息已符合规范。"}
 	}
-	return &noticeResolution{"resolved", "这次检查结束了。"}
+	return &noticeResolution{"resolved", "本次检查已结束。"}
 }
 
 // noticeInputOf 从案件和论坛 TAG 名拼出通知输入

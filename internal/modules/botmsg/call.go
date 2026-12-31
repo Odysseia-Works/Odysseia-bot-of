@@ -18,7 +18,7 @@ const (
 	kindCall  = "call_everyone"
 	optReason = "原因"
 
-	callPermError = "❌ 没呼叫成功，看看 bot 有没有「提及 @everyone、@here 和所有身份组」权限。"
+	callPermError = "❌ 呼叫失败，请检查机器人是否拥有“提及 @everyone、@here 和所有身份组”的权限。"
 )
 
 // callOption 是 /机器人消息 下的「呼叫所有人」子指令。
@@ -26,9 +26,9 @@ func callOption() *discordgo.ApplicationCommandOption {
 	return &discordgo.ApplicationCommandOption{
 		Type:        discordgo.ApplicationCommandOptionSubCommand,
 		Name:        subCall,
-		Description: "在这个频道 @everyone，叫大家来讨论",
+		Description: "在当前频道呼叫所有人参与讨论（@everyone）",
 		Options: []*discordgo.ApplicationCommandOption{
-			{Type: discordgo.ApplicationCommandOptionString, Name: optReason, Description: "为什么叫大家", MaxLength: 1024},
+			{Type: discordgo.ApplicationCommandOptionString, Name: optReason, Description: "讨论呼叫的原因", MaxLength: 1024},
 		},
 	}
 }
@@ -78,7 +78,7 @@ func (callHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Action
 			discordgo.AllowedMentionTypeEveryone, discordgo.AllowedMentionTypeUsers}},
 	}, discordgo.WithContext(ctx))
 	if err != nil {
-		return "", fmt.Errorf("没呼叫成功，看看 bot 在这个频道能不能发消息、嵌入链接：%w", err)
+		return "", fmt.Errorf("呼叫失败，请检查机器人能否在当前频道发送消息和嵌入链接：%w", err)
 	}
-	return "叫过大家了。", nil
+	return "已呼叫所有人。", nil
 }

@@ -111,6 +111,14 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 	return true
 }
 
+// withVoterRule 在说明后面加上哪些人的反应才算数，免得看到的反应数和 bot 数的对不上。
+func withVoterRule(rt *core.Runtime, guildID, text string) string {
+	if r := rt.VoterRuleText(guildID); r != "" {
+		return text + "\n\n反应" + r
+	}
+	return text
+}
+
 func entryButtons() []discordgo.MessageComponent {
 	return []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
 		discordgo.Button{Label: "🔍 提交审核", Style: discordgo.PrimaryButton, CustomID: btnOpen},
@@ -119,7 +127,7 @@ func entryButtons() []discordgo.MessageComponent {
 
 func setupEntry(rt *core.Runtime, i *discordgo.InteractionCreate, need int, roleID string) {
 	msg, err := rt.S.ChannelMessageSendComplex(i.ChannelID, &discordgo.MessageSend{
-		Content: entryText(need, roleID), Components: entryButtons(),
+		Content: withVoterRule(rt, i.GuildID, entryText(need, roleID)), Components: entryButtons(),
 		AllowedMentions: &discordgo.MessageAllowedMentions{},
 	})
 	if err != nil {
@@ -223,7 +231,7 @@ func (ForumSource) Check(ctx context.Context, rt *core.Runtime, userID, link str
 	}
 	w.Reactions = uniqueReactors(ctx, rt, th.GuildID, th.ID, th.OwnerID)
 	if w.Reactions < spec.Reactions {
-		return w, msgNotEnough(p, w.Reactions, spec.Reactions)
+		return w, withVoterRule(rt, th.GuildID, msgNotEnough(p, w.Reactions, spec.Reactions))
 	}
 	w.Passed = passedText(p, w.Reactions, spec.Reactions)
 	return w, ""

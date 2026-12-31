@@ -32,41 +32,41 @@ func showStatus(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionC
 	var lines []string
 	black, err := s.blacklistOf(ctx, ci.MainGuild, uid)
 	if err != nil {
-		rt.ReplyEphemeral(i, "❌ 出错了："+err.Error())
+		rt.ReplyEphemeral(i, "❌ 执行出错: "+err.Error())
 		return
 	}
 	if len(black) > 0 {
-		lines = append(lines, "🚫 **黑名单**：你在黑名单里")
+		lines = append(lines, "🚫 **黑名单状态**: 已被拉黑")
 		for _, e := range black {
 			lines = append(lines, "  - "+scopeText(e.SubGuild)+reasonSuffix(e.Reason, ": "))
 		}
 	} else {
-		lines = append(lines, "✅ **黑名单**：不在")
+		lines = append(lines, "✅ **黑名单状态**: 正常")
 	}
 	active, err := s.activeByOwnerAll(ctx, ci.MainGuild, uid)
 	if err != nil {
-		rt.ReplyEphemeral(i, "❌ 出错了："+err.Error())
+		rt.ReplyEphemeral(i, "❌ 执行出错: "+err.Error())
 		return
 	}
 	for _, sub := range targetSubs(ci, subID) {
-		lines = append(lines, "\n**📌 "+guildName(rt, sub.Guild)+"**")
+		lines = append(lines, "\n**📌 分服: "+guildName(rt, sub.Guild)+"**")
 		if next, _ := s.cooldown(ctx, ci.MainGuild, sub.Guild, uid); next.After(now) {
-			lines = append(lines, "  ⏳ 冷却中，"+ts(next)+" 后能再领")
+			lines = append(lines, "  ⏳ 冷却中，可用时间: "+ts(next))
 		} else {
-			lines = append(lines, "  ✅ 现在就能领")
+			lines = append(lines, "  ✅ 无冷却")
 		}
 		n := 0
 		for _, r := range active {
 			if r.SubGuild == sub.Guild {
 				n++
-				lines = append(lines, fmt.Sprintf("  🔗 `%s`，%s 到期", r.Code, ts(r.ExpiresAt)))
+				lines = append(lines, fmt.Sprintf("  🔗 邀请码: `%s` | 过期: %s", r.Code, ts(r.ExpiresAt)))
 			}
 		}
 		if n == 0 {
-			lines = append(lines, "  📭 手上没有能用的码")
+			lines = append(lines, "  📭 无活跃邀请码")
 		}
 	}
-	editEmbeds(rt, i, []*discordgo.MessageEmbed{{Title: "📊 你的分服邀请情况", Description: truncate(strings.Join(lines, "\n"), 4000),
+	editEmbeds(rt, i, []*discordgo.MessageEmbed{{Title: "📊 我的受控邀请状态", Description: truncate(strings.Join(lines, "\n"), 4000),
 		Color: colorBlue, Timestamp: nowTS()}})
 }
 
@@ -86,9 +86,9 @@ func reasonSuffix(reason, sep string) string {
 
 func onOff(on bool) string {
 	if on {
-		return "✅ 开着"
+		return "✅ 已启用"
 	}
-	return "❌ 关着"
+	return "❌ 已禁用"
 }
 
 func showConfig(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, ci *config.ControlledInvite, subID string) {
@@ -100,27 +100,27 @@ func showConfig(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionC
 		if !on {
 			color = colorRed
 		}
-		logCh := "没设"
+		logCh := "未设置"
 		if sub.LogChannel != "" {
 			logCh = "<#" + sub.LogChannel + ">"
 		}
 		embeds = append(embeds, &discordgo.MessageEmbed{
-			Title: "📋 受控邀请设置 · " + name, Color: color, Timestamp: nowTS(),
+			Title: "📋 受控邀请配置 - " + name, Color: color, Timestamp: nowTS(),
 			Fields: []*discordgo.MessageEmbedField{
-				{Name: "主服", Value: "`" + ci.MainGuild + "`", Inline: true},
-				{Name: "分服", Value: name + "\n`" + sub.Guild + "`", Inline: true},
-				{Name: "开关", Value: onOff(on), Inline: true},
-				{Name: "建码用的频道", Value: "`" + sub.InviteChannel + "`", Inline: true},
+				{Name: "主服务器", Value: "`" + ci.MainGuild + "`", Inline: true},
+				{Name: "分服务器", Value: name + "\n`" + sub.Guild + "`", Inline: true},
+				{Name: "状态", Value: onOff(on), Inline: true},
+				{Name: "邀请码频道", Value: "`" + sub.InviteChannel + "`", Inline: true},
 				{Name: "日志频道", Value: logCh, Inline: true},
-				{Name: "码的有效期", Value: config.HumanDuration(sub.InviteMaxAge.D()), Inline: true},
-				{Name: "领码间隔", Value: config.HumanDuration(sub.Cooldown.D()), Inline: true},
+				{Name: "邀请有效时长", Value: config.HumanDuration(sub.InviteMaxAge.D()), Inline: true},
+				{Name: "冷却时间", Value: config.HumanDuration(sub.Cooldown.D()), Inline: true},
 				{Name: "陌生人封禁", Value: yesNo(sub.BanUnknown()), Inline: true},
-				{Name: "误用拉黑领码人", Value: yesNo(sub.BlacklistOnMisuse()), Inline: true},
+				{Name: "误用拉黑码主", Value: yesNo(sub.BlacklistOnMisuse()), Inline: true},
 			},
 		})
 	}
 	roles := eligibleRoles(rt.Cfg)
-	roleStr := "（没设）"
+	roleStr := "（未设置）"
 	if len(roles) > 0 {
 		ms := make([]string, len(roles))
 		for k, r := range roles {
@@ -132,7 +132,7 @@ func showConfig(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionC
 	if ch, msg := entryLocation(ctx, rt); msg != "" {
 		entry = fmt.Sprintf("https://discord.com/channels/%s/%s/%s", ci.MainGuild, ch, msg)
 	}
-	embeds = append(embeds, &discordgo.MessageEmbed{Title: "🔑 能领码的身份组（主服，所有分服通用）", Color: colorBlue,
+	embeds = append(embeds, &discordgo.MessageEmbed{Title: "🔑 资格身份组（主服通用）", Color: colorBlue,
 		Description: roleStr + "\n\n入口消息：" + entry + "\n\n> 以上设置写在配置文件的 controlled_invite 里，资格身份组是能力表里有 invite_request 的身份组；开关用 `/管理 受控邀请 开关`。"})
 	if len(embeds) > 10 {
 		embeds = embeds[len(embeds)-10:]
@@ -145,13 +145,13 @@ func showActive(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionC
 	for _, sub := range targetSubs(ci, subID) {
 		list, err := storeOf(rt).activeForSub(ctx, sub.Guild)
 		if err != nil {
-			rt.ReplyEphemeral(i, "❌ 出错了："+err.Error())
+			rt.ReplyEphemeral(i, "❌ 执行出错: "+err.Error())
 			return
 		}
 		all = append(all, list...)
 	}
 	if len(all) == 0 {
-		rt.ReplyEphemeral(i, "现在没有还能用的邀请码")
+		rt.ReplyEphemeral(i, "当前没有活跃的邀请码")
 		return
 	}
 	lines := make([]string, 0, len(all))
@@ -160,27 +160,27 @@ func showActive(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionC
 		if r.Status != stActive {
 			emoji = "🟡"
 		}
-		lines = append(lines, fmt.Sprintf("%s <@%s> · `%s` · %s 到期 · %s", emoji, r.Owner, r.Code, ts(r.ExpiresAt), r.Status))
+		lines = append(lines, fmt.Sprintf("%s <@%s> | `%s` | 过期: %s | 状态: %s", emoji, r.Owner, r.Code, ts(r.ExpiresAt), r.Status))
 	}
-	editEmbeds(rt, i, []*discordgo.MessageEmbed{{Title: fmt.Sprintf("📋 还能用的邀请码（%d 个）", len(all)),
+	editEmbeds(rt, i, []*discordgo.MessageEmbed{{Title: fmt.Sprintf("📋 活跃邀请码（共 %d 个）", len(all)),
 		Description: joinLimited(lines, 4000), Color: colorBlue, Timestamp: nowTS()}})
 }
 
 func showBlacklist(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, ci *config.ControlledInvite, subID string) {
 	list, err := storeOf(rt).blacklistList(ctx, ci.MainGuild, subID)
 	if err != nil {
-		rt.ReplyEphemeral(i, "❌ 出错了："+err.Error())
+		rt.ReplyEphemeral(i, "❌ 执行出错: "+err.Error())
 		return
 	}
 	if len(list) == 0 {
-		rt.ReplyEphemeral(i, "黑名单里没有人")
+		rt.ReplyEphemeral(i, "黑名单为空")
 		return
 	}
 	lines := make([]string, 0, len(list))
 	for _, e := range list {
 		lines = append(lines, fmt.Sprintf("• <@%s> [%s] %s%s", e.UserID, scopeText(e.SubGuild), byText(e.CreatedBy), reasonSuffix(e.Reason, " | ")))
 	}
-	editEmbeds(rt, i, []*discordgo.MessageEmbed{{Title: fmt.Sprintf("🚫 黑名单（%d 人）", len(list)),
+	editEmbeds(rt, i, []*discordgo.MessageEmbed{{Title: fmt.Sprintf("🚫 黑名单（共 %d 人）", len(list)),
 		Description: joinLimited(lines, 4000), Color: colorRed, Timestamp: nowTS()}})
 }
 
@@ -226,12 +226,12 @@ func toggleTargets(ci *config.ControlledInvite, subID string, on bool, isOffFn f
 
 func proposeToggle(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, ci *config.ControlledInvite, on bool, subID string) {
 	changed, _ := toggleTargets(ci, subID, on, func(g string) bool { return isOff(ctx, rt, g) })
-	word := map[bool]string{true: "开着", false: "关着"}[on]
+	word := map[bool]string{true: "开启", false: "关闭"}[on]
 	if len(changed) == 0 {
 		if subID != "" {
-			rt.ReplyEphemeral(i, fmt.Sprintf("ℹ️ 分服 `%s` 的受控邀请本来就是%s的", subID, word))
+			rt.ReplyEphemeral(i, fmt.Sprintf("ℹ️ 分服 `%s` 的受控邀请已经%s了", subID, word))
 		} else {
-			rt.ReplyEphemeral(i, fmt.Sprintf("ℹ️ 所有分服的受控邀请本来就是%s的", word))
+			rt.ReplyEphemeral(i, fmt.Sprintf("ℹ️ 所有分服的受控邀请已经%s了", word))
 		}
 		return
 	}
@@ -254,9 +254,9 @@ func (toggleHandler) Describe(_ *core.Runtime, a *core.Action) []string {
 		what = "分服 `" + s + "`"
 	}
 	if a.Extra["op"] == "on" {
-		return []string{"🟢 打开受控邀请：" + what, "打开后 bot 重新检查进服的人，也重新接受领码"}
+		return []string{"🟢 开启受控邀请：" + what, "Bot 将恢复监控入服事件和邀请码申请"}
 	}
-	return []string{"🔴 关掉受控邀请：" + what, "关掉后 bot 不再检查进服的人、不再发码（陌生人进分服也不踢不封），设置和记录都留着"}
+	return []string{"🔴 关闭受控邀请：" + what, "Bot 将停止监控入服事件和邀请码申请（陌生人进分服不再踢、封），配置数据保留"}
 }
 
 func (toggleHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Action) (string, error) {
@@ -278,23 +278,23 @@ func (toggleHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Acti
 	}
 	var lines []string
 	if subID != "" {
-		title := map[bool]string{true: "🟢 受控邀请打开了", false: "🔴 受控邀请关掉了"}[on]
-		lines = append(lines, title, fmt.Sprintf("分服：%s（`%s`）", guildName(rt, subID), subID))
+		title := map[bool]string{true: "🟢 受控邀请已开启", false: "🔴 受控邀请已关闭"}[on]
+		lines = append(lines, title, fmt.Sprintf("**分服**: %s (`%s`)", guildName(rt, subID), subID))
 	} else {
-		title := map[bool]string{true: "🟢 所有分服的受控邀请都打开了", false: "🔴 所有分服的受控邀请都关掉了"}[on]
-		lines = append(lines, title, fmt.Sprintf("这次改了 %d 个分服（共 %d 个）", len(changed), total))
+		title := map[bool]string{true: "🟢 受控邀请已全部开启", false: "🔴 受控邀请已全部关闭"}[on]
+		lines = append(lines, title, fmt.Sprintf("**影响分服数**: %d / %d", len(changed), total))
 	}
 	if on {
-		lines = append(lines, "✅ bot 重新开始检查进服的人、接受领码")
+		lines = append(lines, "✅ Bot 将恢复监控入服事件和邀请码申请")
 	} else {
-		lines = append(lines, "⏸️ bot 不再检查进服的人、不再发码\n> 设置和记录都留着，重新打开马上就能用")
+		lines = append(lines, "⏸️ Bot 将停止监控入服事件和邀请码申请\n> 配置数据已保留，重新开启后立即恢复")
 	}
 	return strings.Join(lines, "\n") + note, nil
 }
 
 // ---- 入口消息 ----
 
-var errNoEntry = errors.New("还没发过入口消息，先用 /管理 受控邀请 创建入口")
+var errNoEntry = errors.New("还没有发过入口消息，请先用 /管理 受控邀请 创建入口")
 
 // entrySubs 入口上要列的分服（开着的）。
 func entrySubs(ctx context.Context, rt *core.Runtime, ci *config.ControlledInvite) []entrySub {
@@ -372,7 +372,7 @@ func (entryHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Actio
 func proposeRevoke(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, ci *config.ControlledInvite, uid, subID string) {
 	list, err := storeOf(rt).activeByOwnerAll(ctx, ci.MainGuild, uid)
 	if err != nil {
-		rt.ReplyEphemeral(i, "❌ 出错了："+err.Error())
+		rt.ReplyEphemeral(i, "❌ 执行出错: "+err.Error())
 		return
 	}
 	n := 0
@@ -382,7 +382,7 @@ func proposeRevoke(ctx context.Context, rt *core.Runtime, i *discordgo.Interacti
 		}
 	}
 	if n == 0 {
-		rt.ReplyEphemeral(i, fmt.Sprintf("ℹ️ <@%s> 手上没有还能用的邀请码", uid))
+		rt.ReplyEphemeral(i, fmt.Sprintf("ℹ️ <@%s> 没有活跃的邀请码", uid))
 		return
 	}
 	rt.Propose(ctx, i, &core.Action{Kind: kindRevoke, Targets: []string{uid}, Extra: map[string]string{"sub": subID}})
@@ -395,7 +395,7 @@ func (revokeHandler) Request(ctx context.Context, rt *core.Runtime, a *core.Acti
 }
 
 func (revokeHandler) Describe(_ *core.Runtime, a *core.Action) []string {
-	return []string{fmt.Sprintf("收回 <@%s> 手上还能用的邀请码（%s）", firstTarget(a), subScope(a.Extra["sub"], "所有分服"))}
+	return []string{fmt.Sprintf("撤销 <@%s> 的有效邀请码（%s）", firstTarget(a), subScope(a.Extra["sub"], "所有分服"))}
 }
 
 func (revokeHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Action) (string, error) {
@@ -409,7 +409,7 @@ func (revokeHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Acti
 		return "", err
 	}
 	if len(list) == 0 {
-		return fmt.Sprintf("<@%s> 手上没有还能用的邀请码", uid), nil
+		return fmt.Sprintf("<@%s> 没有活跃的邀请码", uid), nil
 	}
 	// TPB 只改记录；这里顺手把 Discord 上的邀请码也删掉，免得还能用（用了也会被踢出）。
 	for _, r := range list {
@@ -417,7 +417,7 @@ func (revokeHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Acti
 			rt.Log.Warn("删除被撤销的邀请码失败", "code", r.Code, "err", err)
 		}
 	}
-	return fmt.Sprintf("收回了 <@%s> 的 %d 个邀请码", uid, len(list)), nil
+	return fmt.Sprintf("已撤销 <@%s> 的 %d 个活跃邀请码", uid, len(list)), nil
 }
 
 // ---- 黑名单 ----
@@ -425,7 +425,7 @@ func (revokeHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Acti
 func proposeUnblacklist(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, ci *config.ControlledInvite, uid, subID string) {
 	list, err := storeOf(rt).blacklistOf(ctx, ci.MainGuild, uid)
 	if err != nil {
-		rt.ReplyEphemeral(i, "❌ 出错了："+err.Error())
+		rt.ReplyEphemeral(i, "❌ 执行出错: "+err.Error())
 		return
 	}
 	found := false
@@ -435,7 +435,7 @@ func proposeUnblacklist(ctx context.Context, rt *core.Runtime, i *discordgo.Inte
 		}
 	}
 	if !found {
-		rt.ReplyEphemeral(i, fmt.Sprintf("ℹ️ <@%s> 本来就不在黑名单里", uid))
+		rt.ReplyEphemeral(i, fmt.Sprintf("ℹ️ <@%s> 不在黑名单中", uid))
 		return
 	}
 	rt.Propose(ctx, i, &core.Action{Kind: kindBlacklist, Targets: []string{uid}, Extra: map[string]string{"op": "remove", "sub": subID}})
@@ -472,9 +472,9 @@ func (blacklistHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.A
 			return "", err
 		}
 		if n == 0 {
-			return fmt.Sprintf("<@%s> 本来就不在黑名单里", uid), nil
+			return fmt.Sprintf("<@%s> 不在黑名单中", uid), nil
 		}
-		return fmt.Sprintf("<@%s> 已移出黑名单", uid), nil
+		return fmt.Sprintf("已将 <@%s> 从黑名单移除", uid), nil
 	}
 	if err := s.addBlacklist(ctx, ci.MainGuild, uid, sub, a.Reason, 0, a.ActorID, time.Now()); err != nil {
 		return "", err
@@ -483,7 +483,7 @@ func (blacklistHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.A
 	if sub != "" {
 		scope = "（分服 `" + sub + "`）"
 	}
-	return fmt.Sprintf("<@%s> 已加进黑名单%s", uid, scope), nil
+	return fmt.Sprintf("已将 <@%s> 加入黑名单%s", uid, scope), nil
 }
 
 // ---- 只读和申请的能力表检查 ----

@@ -174,6 +174,11 @@ func (m *Module) Start(ctx context.Context, rt *core.Runtime) {
 	removeAdd := core.On(rt, "roles:成员加入", func(_ *discordgo.Session, ev *discordgo.GuildMemberAdd) {
 		m.onMemberAdd(ctx, rt, ev)
 	})
+	removeLeave := core.On(rt, "roles:成员离开", func(_ *discordgo.Session, ev *discordgo.GuildMemberRemove) {
+		if ev != nil && ev.Member != nil && ev.User != nil {
+			m.onRolesLost(ctx, rt, ev.GuildID, ev.User.ID, nil)
+		}
+	})
 	shownChannel = func(id string) bool {
 		c, err := rt.S.State.Channel(id)
 		return err == nil && c != nil && rt.Cfg.Guild(c.GuildID) != nil
@@ -188,9 +193,11 @@ func (m *Module) Start(ctx context.Context, rt *core.Runtime) {
 	go panelLoop(ctx, rt)
 	go m.sweepLoop(ctx, rt)
 	go m.honorScanLoop(ctx, rt)
+	go honorAuditLoop(ctx, rt)
 	<-ctx.Done()
 	removeUpdate()
 	removeAdd()
+	removeLeave()
 }
 
 func (m *Module) HandleComponent(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate) bool {

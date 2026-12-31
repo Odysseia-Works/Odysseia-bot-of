@@ -111,19 +111,19 @@ type applicant struct {
 // checkApplicant 返回不能申请的原因；空＝可以。按下面的顺序检查，先不满足的先报。
 func checkApplicant(c *Config, a applicant, now time.Time) string {
 	if !a.InGuild {
-		return "没能读到你在服务器里的成员信息。"
+		return "无法读取你的服务器成员信息。"
 	}
 	if a.IsBot {
-		return "Bot 账号不能申请。"
+		return "Bot 账号不能参与申请。"
 	}
 	if slices.Contains(a.Roles, c.RoleID) {
-		return "你已经有这个身份组了。"
+		return "你已经拥有该身份组。"
 	}
 	if a.Applied {
-		return "你这一轮已经申请成功了。"
+		return "你已经在本轮申请成功。"
 	}
 	if a.JoinedAt.IsZero() {
-		return "查不到你的入服时间，请找管理员看看。"
+		return "无法确认你的入服时间，请联系管理员。"
 	}
 	need := time.Duration(c.MinTenureDays) * 24 * time.Hour
 	if now.Sub(a.JoinedAt) < need {
@@ -132,7 +132,7 @@ func checkApplicant(c *Config, a applicant, now time.Time) string {
 		if at.Nanosecond() > 0 {
 			sec++
 		}
-		return fmt.Sprintf("入服还不满 %d 天，<t:%d:f> 之后就能申请。", c.MinTenureDays, sec)
+		return fmt.Sprintf("入服时间尚未达到 %d 天；可在 <t:%d:f> 后申请。", c.MinTenureDays, sec)
 	}
 	var conflicts []string
 	for _, id := range c.ConflictRoles {
@@ -141,18 +141,18 @@ func checkApplicant(c *Config, a applicant, now time.Time) string {
 		}
 	}
 	if len(conflicts) > 0 {
-		return "你有和它冲突的身份组：" + strings.Join(conflicts, "、") + "。"
+		return "你持有冲突身份组：" + strings.Join(conflicts, "、") + "。"
 	}
 	if a.Current >= c.Capacity {
 		return msgFull
 	}
 	if !a.BotCanAdd {
-		return "bot 现在发不了这个身份组，请找管理员检查 bot 的权限和身份组顺序。"
+		return "机器人目前无法授予该身份组，请联系管理员检查权限和身份组顺序。"
 	}
 	return ""
 }
 
-const msgFull = "名额满了。"
+const msgFull = "名额已经满了。"
 
 // settleTally 结算的统计。
 type settleTally struct{ Kept, Removed, Failed int }
@@ -245,16 +245,16 @@ func inquiryMessage(c *Config, r *Round, participants int, result *settleTally) 
 	closed := result != nil
 	dl := r.InquiryDeadline.Unix()
 	desc := strings.Join([]string{
-		fmt.Sprintf("<@&%s> 的各位，请在截止前说一下这个月还继续担任吗。", c.RoleID),
-		fmt.Sprintf("截止：<t:%d:f>（<t:%d:R>）", dl, dl),
+		fmt.Sprintf("<@&%s> 的非 Bot 成员请在截止前确认是否继续担任。", c.RoleID),
+		fmt.Sprintf("截止时间：<t:%d:f>（<t:%d:R>）", dl, dl),
 		"",
-		"截止前没回答会自动卸任；选好就不能改了。",
-		"几个通知频道里的面板是同一份记录，在任意一个点一次就行。",
+		"未在截止前作答将被自动卸任；选择一经提交不可修改。",
+		"多个通知频道共享同一份回答记录，只需在任意一个频道作答一次。",
 	}, "\n")
-	title, color := "📋 本月留任确认", 0x5865f2
+	title, color := "📋 月度留任确认", 0x5865f2
 	if closed {
-		title, color = "📋 本月留任确认已结束", 0x99aab5
-		desc = fmt.Sprintf("这一轮 <@&%s> 的留任确认结束了。\n保留：**%d** 人｜卸任：**%d** 人｜处理失败：**%d** 人",
+		title, color = "📋 月度留任问询已结束", 0x99aab5
+		desc = fmt.Sprintf("本轮 <@&%s> 留任问询已经结束。\n保留：**%d** 人｜卸任：**%d** 人｜处理失败：**%d** 人",
 			c.RoleID, result.Kept, result.Removed, result.Failed)
 	}
 	content := ""
@@ -267,7 +267,7 @@ func inquiryMessage(c *Config, r *Round, participants int, result *settleTally) 
 		Content: content,
 		Embeds: []*discordgo.MessageEmbed{{
 			Title: title, Color: color, Description: desc,
-			Fields: []*discordgo.MessageEmbedField{{Name: "这轮要确认的人数", Value: strconv.Itoa(participants), Inline: true}},
+			Fields: []*discordgo.MessageEmbedField{{Name: "本轮问询人数", Value: strconv.Itoa(participants), Inline: true}},
 			Footer: &discordgo.MessageEmbedFooter{Text: fmt.Sprintf("轮替场次 #%d", r.ID)},
 		}},
 		Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
@@ -296,28 +296,28 @@ func recruitMessage(c *Config, r *Round, current int, closedReason string, confl
 	if c.MinTenureDays == 0 {
 		tenure += "（不限制）"
 	}
-	tail := "点申请后会弹出只有你能看到的确认。名额按确认的先后来定。"
+	tail := "点击申请后会出现仅你可见的二次确认。最终确认通过的先后顺序决定名额。"
 	if closed {
 		why := "名额已满"
 		if closedReason != "" {
 			why = closedReason
 		}
-		tail = "这轮招募结束了：" + why + "。"
+		tail = "本轮招募已结束：" + why + "。"
 	}
-	title, color := "📣 分管身份组招人啦", 0x57f287
+	title, color := "📣 分管身份组公开招募", 0x57f287
 	label, style := "申请担任", discordgo.PrimaryButton
 	if closed {
-		title, color = "📣 分管身份组招募结束", 0x99aab5
+		title, color = "📣 分管身份组招募已结束", 0x99aab5
 		label, style = "招募已结束", discordgo.SecondaryButton
 	}
 	return &discordgo.MessageSend{
 		Embeds: []*discordgo.MessageEmbed{{
 			Title: title, Color: color,
 			Description: strings.Join([]string{
-				fmt.Sprintf("身份组：<@&%s>", c.RoleID),
-				fmt.Sprintf("现有人数：**%d/%d**｜还剩名额：**%d**", current, c.Capacity, left),
-				"入服至少：" + tenure,
-				"不能同时持有：" + conflict,
+				fmt.Sprintf("招募身份组：<@&%s>", c.RoleID),
+				fmt.Sprintf("当前人数：**%d/%d**｜剩余名额：**%d**", current, c.Capacity, left),
+				"最低入服时长：" + tenure,
+				"冲突身份组：" + conflict,
 				"",
 				tail,
 			}, "\n"),

@@ -83,26 +83,36 @@ func (m *Module) onManageAction(ctx context.Context, rt *core.Runtime, i *discor
 		showRejectModal(rt, i, gid, ch)
 	case strings.HasPrefix(id, idDeletePage):
 		deferEph(rt, i)
-		page, _, per := parseFooter(footerOf(i.Message))
-		valid, err := m.validOf(ctx, rt, ch)
-		if err != nil {
-			editText(rt, i, "❌ 批量拒稿时出现错误，请稍后重试。")
+		// 只拒屏幕上列着的那几个：列表可能已经变了，按页码重新取会拒到没看过的投稿
+		gids := listedSubs(i.Message, ch)
+		if len(gids) == 0 {
+			editText(rt, i, "❌ 当前页面没有投稿作品，请点 🔄 刷新后再试。")
 			return
 		}
-		p := paginate(len(valid), page, per)
-		pageSubs := valid[p.Start:p.End]
-		if footerOf(i.Message) == "" || len(pageSubs) == 0 {
-			editText(rt, i, "❌ 当前页面没有投稿作品。")
-			return
-		}
-		n := 0
-		for _, s := range pageSubs {
-			if _, err := m.deleteWithReason(ctx, rt, c, s.GlobalID, "主办人批量拒稿退回了投稿"); err == nil {
-				n++
+		var done, noDM []string
+		for _, gid := range gids {
+			sub, sent, err := m.rejectOne(ctx, rt, c, gid, "主办人批量拒稿退回了投稿")
+			if err != nil {
+				rt.Log.Warn("批量拒稿失败", "channel", ch, "global", gid, "err", err)
+			}
+			if err != nil || sub == nil {
+				continue
+			}
+			done = append(done, fmt.Sprintf("`%d`", sub.ContestSubmissionID))
+			if !sent {
+				noDM = append(noDM, "<@"+sub.SubmitterID+">")
 			}
 		}
 		m.sel.Delete(selKey(uid, ch))
-		editText(rt, i, fmt.Sprintf("✅ **批量拒稿成功！**\n\n📊 **拒稿统计：** 已成功拒稿退回 %d 个投稿作品\n\n💡 **提示：** 请点击界面上的 🔄 刷新按钮来查看最新的投稿列表。", n))
+		if len(done) == 0 {
+			editText(rt, i, "❌ 这一页的投稿都没有拒稿：可能已经处理过了，请点 🔄 刷新查看最新列表。")
+			return
+		}
+		note := ""
+		if len(noDM) > 0 {
+			note = "\n📨 **私信没发出去（可能关了私信），请自行告知：** " + strings.Join(noDM, " ")
+		}
+		editText(rt, i, fmt.Sprintf("✅ **批量拒稿成功！**\n\n📊 **拒稿统计：** 已成功拒稿退回 %d 个投稿作品\n🆔 **投稿ID：** %s%s\n\n💡 **提示：** 请点击界面上的 🔄 刷新按钮来查看最新的投稿列表。", len(done), strings.Join(done, "、"), note))
 	}
 }
 
@@ -176,23 +186,63 @@ func (m *Module) onLegacyRejectModal(ctx context.Context, rt *core.Runtime, i *d
 
 // deleteWithReason 拒稿：私信投稿人、删记录、同步书单、更新展示（TPB deleteSubmissionWithReason）。返回给主办人看的结果。
 func (m *Module) deleteWithReason(ctx context.Context, rt *core.Runtime, c *Channel, gid int64, reason string) (string, error) {
-	st := m.store(rt)
-	sub, err := st.Submission(ctx, gid)
+	sub, sent, err := m.rejectOne(ctx, rt, c, gid, reason)
 	if err != nil {
 		return "", err
 	}
-	if sub == nil || sub.ContestChannelID != c.ChannelID {
+	if sub == nil {
 		return "❌ 未找到指定的投稿。", nil
 	}
-	m.sendRejectionDM(rt, c, sub, reason)
-	if err := st.DeleteSubmission(ctx, gid); err != nil {
-		return "", err
+	notice := "已向投稿者发送退回通知"
+	if !sent {
+		notice = "私信没发出去（对方可能关了私信），请自行告知"
 	}
+	return fmt.Sprintf("✅ **投稿已拒稿退回**\n\n🆔 **投稿ID：** `%d`\n📝 **退回理由：** %s\n📨 **通知状态：** %s\n\n💡 **提示：** 请点击界面上的 🔄 刷新按钮来查看最新的投稿列表。",
+		sub.ContestSubmissionID, reason, notice), nil
+}
+
+// rejectOne 拒一件投稿。返回被拒的投稿（找不到返回 nil）和私信有没有发出去。
+func (m *Module) rejectOne(ctx context.Context, rt *core.Runtime, c *Channel, gid int64, reason string) (*Submission, bool, error) {
+	st := m.store(rt)
+	sub, err := st.Submission(ctx, gid)
+	if err != nil {
+		return nil, false, err
+	}
+	if sub == nil || sub.ContestChannelID != c.ChannelID {
+		return nil, false, nil
+	}
+	if err := st.DeleteSubmission(ctx, gid); err != nil {
+		return nil, false, err
+	}
+	sent := m.sendRejectionDM(rt, c, sub, reason) // 删成功了再通知
 	m.forumAsync(rt, func(f *forumClient) error { return f.removeSubmission(sub) })
 	m.refreshDisplays(ctx, rt, c)
 	rt.Log.Info("赛事拒稿", "channel", c.ChannelID, "id", sub.ContestSubmissionID, "global", gid, "reason", reason)
-	return fmt.Sprintf("✅ **投稿已拒稿退回**\n\n🆔 **投稿ID：** `%d`\n📝 **退回理由：** %s\n📨 **通知状态：** 已向投稿者发送退回通知\n\n💡 **提示：** 请点击界面上的 🔄 刷新按钮来查看最新的投稿列表。",
-		sub.ContestSubmissionID, reason), nil
+	return sub, sent, nil
+}
+
+// listedSubs 稿件管理面板上现在列着的投稿编号（从面板自己的下拉菜单里取）。
+func listedSubs(msg *discordgo.Message, ch string) []int64 {
+	if msg == nil {
+		return nil
+	}
+	var out []int64
+	for _, c := range msg.Components {
+		r, ok := c.(*discordgo.ActionsRow)
+		if !ok {
+			continue
+		}
+		for _, x := range r.Components {
+			if sel, ok := x.(*discordgo.SelectMenu); ok && sel.CustomID == idSelect+ch {
+				for _, o := range sel.Options {
+					if gid, err := strconv.ParseInt(o.Value, 10, 64); err == nil {
+						out = append(out, gid)
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 // rejectionEmbed 拒稿私信（TPB sendRejectionNotification）。
@@ -224,7 +274,8 @@ func rejectionEmbed(c *Channel, sub *Submission, reason string) *discordgo.Messa
 	}
 }
 
-func (m *Module) sendRejectionDM(rt *core.Runtime, c *Channel, sub *Submission, reason string) {
+// sendRejectionDM 返回有没有发出去。
+func (m *Module) sendRejectionDM(rt *core.Runtime, c *Channel, sub *Submission, reason string) bool {
 	dm, err := rt.S.UserChannelCreate(sub.SubmitterID)
 	if err == nil {
 		_, err = rt.S.ChannelMessageSendEmbed(dm.ID, rejectionEmbed(c, sub, reason))
@@ -232,6 +283,7 @@ func (m *Module) sendRejectionDM(rt *core.Runtime, c *Channel, sub *Submission, 
 	if err != nil {
 		rt.Log.Info("拒稿通知没发出去（可能关了私信）", "user", sub.SubmitterID, "err", err)
 	}
+	return err == nil
 }
 
 // ---- 获奖 ----
@@ -410,7 +462,7 @@ func (m *Module) closeSubmissionEntry(ctx context.Context, rt *core.Runtime, c *
 		cp := *msg.Embeds[0]
 		e = &cp
 	}
-	e.Title, e.Description, e.Color = "📝 投稿入口（已关闭）", "比赛已经结束，不再接收投稿。\n\n谢谢每一位参赛者！", 0x808080
+	e.Title, e.Description, e.Color = "📝 作品投稿入口（已关闭）", "本次比赛已结束，投稿入口已关闭。\n\n感谢所有参赛者的参与！", 0x808080
 	embeds := []*discordgo.MessageEmbed{e}
 	comps := []discordgo.MessageComponent{row(button("contest_submit_disabled_"+c.ChannelID, "📝 投稿已结束", discordgo.SecondaryButton, true))}
 	if _, err := rt.S.ChannelMessageEditComplex(&discordgo.MessageEdit{Channel: c.ChannelID, ID: msg.ID, Embeds: &embeds, Components: &comps},

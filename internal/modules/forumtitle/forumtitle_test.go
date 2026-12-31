@@ -61,18 +61,18 @@ func TestNormalizeAndConfig(t *testing.T) {
 func TestApplyEdit(t *testing.T) {
 	c := exportConfig{ForumIDs: []string{"1"}}
 	next, msg, err := applyEdit(c, map[string]string{"op": "add", "forum": "2", "guild_name": "主服", "forum_name": "聊天"})
-	if err != nil || !slices.Equal(next.ForumIDs, []string{"1", "2"}) || !strings.Contains(msg, "现在一共 **2** 个论坛") ||
+	if err != nil || !slices.Equal(next.ForumIDs, []string{"1", "2"}) || !strings.Contains(msg, "当前共 **2** 个论坛") ||
 		!strings.Contains(msg, "**主服 / 聊天**（`2`）") {
 		t.Fatalf("添加不对：%v %q %v", next, msg, err)
 	}
 	if !slices.Equal(c.ForumIDs, []string{"1"}) {
 		t.Fatal("不该改原来的列表")
 	}
-	if n, msg, err := applyEdit(next, map[string]string{"op": "add", "forum": "2"}); err != nil || len(n.ForumIDs) != 2 || !strings.Contains(msg, "本来就在导出列表里了") {
+	if n, msg, err := applyEdit(next, map[string]string{"op": "add", "forum": "2"}); err != nil || len(n.ForumIDs) != 2 || !strings.Contains(msg, "已经在导出列表中") {
 		t.Fatalf("重复添加不对：%q %v", msg, err)
 	}
 	next, msg, err = applyEdit(next, map[string]string{"op": "remove", "forum": "1"})
-	if err != nil || !slices.Equal(next.ForumIDs, []string{"2"}) || !strings.Contains(msg, "现在还有 **1** 个") {
+	if err != nil || !slices.Equal(next.ForumIDs, []string{"2"}) || !strings.Contains(msg, "当前剩余 **1** 个论坛") {
 		t.Fatalf("移除不对：%v %q %v", next, msg, err)
 	}
 	if _, _, err := applyEdit(next, map[string]string{"op": "remove", "forum": "9"}); err == nil {

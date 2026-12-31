@@ -95,8 +95,23 @@ func TestDecideDelete(t *testing.T) {
 	if p := r.decide(v, 9, false, day.Add(time.Minute)); p.Kind != stepTargetGone {
 		t.Errorf("目标没了应结束，得到 %v", p.Kind)
 	}
-	if p := r.decide(v, 9, true, v.EndAt); p.Kind != stepExpire || !p.Reached {
-		t.Errorf("到时间应结算，得到 %+v", p)
+	// 截止时才够票的补执行；没够票的、停机太久的只结算；执行过的不再执行
+	if p := r.decide(v, 9, true, v.EndAt); p.Kind != stepExecute {
+		t.Errorf("截止时够票应补执行，得到 %+v", p)
+	}
+	if p := r.decide(v, 2, true, v.EndAt); p.Kind != stepExpire || p.Reached {
+		t.Errorf("没够票应结算，得到 %+v", p)
+	}
+	if p := r.decide(v, 9, true, v.EndAt.Add(lateExecute+time.Second)); p.Kind != stepExpire || !p.Reached {
+		t.Errorf("停机太久应只结算，得到 %+v", p)
+	}
+	mute := active(typeMute, day)
+	if p := r.decide(mute, 10, true, mute.EndAt); p.Kind != stepExecute || p.MuteTotal != 10 {
+		t.Errorf("禁言截止时够票应补执行，得到 %+v", p)
+	}
+	mute.Executed = true
+	if p := r.decide(mute, 10, true, mute.EndAt); p.Kind != stepExpire {
+		t.Errorf("执行过的到时间应结算，得到 %+v", p)
 	}
 	done := active(typeDelete, day)
 	done.Status = statusCompleted

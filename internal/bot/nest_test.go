@@ -49,7 +49,7 @@ func TestNestCommands(t *testing.T) {
 	if c := names["搬石公投"]; c == nil || len(c.Options) != 5 {
 		t.Errorf("/搬石公投 应剩 5 个子命令")
 	}
-	for _, keep := range []string{"帖子", "自助管理", "中层", "管理", "改频道名"} {
+	for _, keep := range []string{"帖子", "中层", "管理", "改频道名"} {
 		if names[keep] == nil {
 			t.Errorf("/%s 不该被搬走", keep)
 		}

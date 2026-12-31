@@ -238,7 +238,7 @@ func expandScope(picked, all []*discordgo.Channel, allGuild bool, excl map[strin
 }
 
 // resolveScope 查出要扫的频道。
-func (j *purgeJob) resolveScope(ctx context.Context, rt *core.Runtime) []*discordgo.Channel {
+func (j *purgeJob) resolveScope(ctx context.Context, rt *core.Runtime, guildID string) []*discordgo.Channel {
 	excl := map[string]bool{}
 	for _, id := range j.p.Excluded {
 		excl[id] = true
@@ -261,7 +261,7 @@ func (j *purgeJob) resolveScope(ctx context.Context, rt *core.Runtime) []*discor
 	var all []*discordgo.Channel
 	if needAll {
 		var err error
-		all, err = rt.S.GuildChannels(j.a.GuildID, discordgo.WithContext(ctx))
+		all, err = rt.S.GuildChannels(guildID, discordgo.WithContext(ctx))
 		if err != nil && ctx.Err() == nil {
 			j.warn("拉取服务器频道列表失败：" + friendly(err).Error())
 		}
@@ -333,6 +333,8 @@ type purgeJob struct {
 	finished time.Time
 	version  int
 	editFail bool
+
+	proxy *proxyRun // 别的模块发起、要先备份再删的（见 purge_proxy.go），平常为空
 }
 
 type jobStore struct {
@@ -365,7 +367,7 @@ func (s *jobStore) activeFor(actorID string) *purgeJob {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, j := range s.m {
-		if j.a.ActorID == actorID && j.active() {
+		if j.a.ActorID == actorID && j.proxy == nil && j.active() {
 			return j
 		}
 	}
@@ -457,14 +459,22 @@ func startPanelPurge(rt *core.Runtime, a *core.Action) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if j := jobs.activeFor(a.ActorID); j != nil {
+	var proxy *proxyRun
+	if a.Extra[extraProxy] != "" {
+		v, ok := proxyRuns.Load(a.ID)
+		if !ok {
+			return "", errors.New("没有备份就不能删，请重新弹一张面板")
+		}
+		proxy = v.(*proxyRun)
+	}
+	if j := jobs.activeFor(a.ActorID); j != nil && proxy == nil {
 		return "", fmt.Errorf("你已经有一个冲水任务在进行（编号 %s），请等它结束或先取消", j.a.ID)
 	}
 	if jobs.get(a.ID) != nil {
 		return "", errors.New("这个任务已经开始了")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	j := &purgeJob{a: a, p: p, users: map[string]bool{}, started: time.Now(), state: jobRunning, cancel: cancel}
+	j := &purgeJob{a: a, p: p, users: map[string]bool{}, started: time.Now(), state: jobRunning, cancel: cancel, proxy: proxy}
 	for _, u := range p.Users {
 		j.users[u] = true
 	}
@@ -473,6 +483,9 @@ func startPanelPurge(rt *core.Runtime, a *core.Action) (string, error) {
 	}
 	jobs.add(j)
 	go j.run(ctx, rt)
+	if proxy != nil {
+		return "已开始备份并删消息", nil
+	}
 	go j.renderLoop(ctx, rt)
 	if j.inter == nil {
 		return fmt.Sprintf("冲水任务已在后台开始（编号 %s），结束后会私信你结果", a.ID), nil
@@ -493,12 +506,34 @@ func (j *purgeJob) run(ctx context.Context, rt *core.Runtime) {
 	if before.IsZero() {
 		before = j.started
 	}
-	scope := j.resolveScope(ctx, rt)
-	j.bump(func(st *purgeStats) { st.Total = len(scope) })
+	guilds := []string{j.a.GuildID}
+	if j.proxy != nil {
+		guilds = j.proxy.guilds
+	}
+	if j.proxy != nil && len(j.proxy.messages) > 0 {
+		j.runMessages(ctx, rt)
+	} else {
+		for _, g := range guilds {
+			j.runGuild(ctx, rt, g, before)
+		}
+	}
+	j.mu.Lock()
+	st := j.state
+	j.mu.Unlock()
+	if st == jobRunning {
+		st = jobDone
+	}
+	j.finish(rt, st)
+}
+
+// runGuild 扫一个服务器里选的范围。
+func (j *purgeJob) runGuild(ctx context.Context, rt *core.Runtime, guildID string, before time.Time) {
+	scope := j.resolveScope(ctx, rt, guildID)
+	j.bump(func(st *purgeStats) { st.Total += len(scope) })
 	var active []*discordgo.Channel // 全服活动子区，用到时才查一次
 	activeLoaded := false
 	for _, ch := range scope {
-		if !j.waitRunning(ctx) {
+		if !j.waitRunning(ctx) || j.stopScan() {
 			break
 		}
 		forum := ch.Type == discordgo.ChannelTypeGuildForum || ch.Type == discordgo.ChannelTypeGuildMedia
@@ -508,14 +543,14 @@ func (j *purgeJob) run(ctx context.Context, rt *core.Runtime) {
 		if !ch.IsThread() && (forum || j.p.Threads) {
 			if !activeLoaded {
 				activeLoaded = true
-				if l, err := rt.S.GuildThreadsActive(j.a.GuildID, discordgo.WithContext(ctx)); err == nil {
+				if l, err := rt.S.GuildThreadsActive(guildID, discordgo.WithContext(ctx)); err == nil {
 					active = l.Threads
 				} else if ctx.Err() == nil {
 					j.warn("查活动子区失败：" + friendly(err).Error())
 				}
 			}
 			for _, th := range j.threadsOf(ctx, rt, ch, active, before) {
-				if !j.waitRunning(ctx) {
+				if !j.waitRunning(ctx) || j.stopScan() {
 					break
 				}
 				j.scanChannel(ctx, rt, th, before)
@@ -524,13 +559,6 @@ func (j *purgeJob) run(ctx context.Context, rt *core.Runtime) {
 		}
 		j.bump(func(st *purgeStats) { st.Finished++ })
 	}
-	j.mu.Lock()
-	st := j.state
-	j.mu.Unlock()
-	if st == jobRunning {
-		st = jobDone
-	}
-	j.finish(rt, st)
 }
 
 // threadsOf 列出一个频道下要扫的子区：活动的 + 已归档的（公开、私密）。
@@ -655,6 +683,12 @@ func (j *purgeJob) scanChannel(ctx context.Context, rt *core.Runtime, ch *discor
 		j.bump(func(st *purgeStats) { st.Scanned += scanned; st.Matched += matched; st.Skipped += skipped })
 		cursor = msgs[len(msgs)-1].ID
 		if len(del) > 0 {
+			if del, err = j.backup(ctx, msgs, del); err != nil {
+				j.backupFailed(rt, err)
+				return
+			}
+		}
+		if len(del) > 0 {
 			if archived && !reopened {
 				if _, err := rt.S.ChannelEdit(ch.ID, &discordgo.ChannelEdit{Archived: boolp(false)}, writeOpts(ctx, j.a)...); err != nil {
 					j.warn(fmt.Sprintf("<#%s> 已归档，临时打开失败：%s，已跳过", ch.ID, friendly(err)))
@@ -668,7 +702,7 @@ func (j *purgeJob) scanChannel(ctx context.Context, rt *core.Runtime, ch *discor
 				return
 			}
 		}
-		if stop || len(msgs) < 100 {
+		if stop || len(msgs) < 100 || j.stopScan() {
 			return
 		}
 	}
@@ -733,7 +767,12 @@ func (j *purgeJob) finish(rt *core.Runtime, state string) {
 	bg := context.Background()
 	_ = rt.Store.Log(bg, j.a.ID, j.a.ActorID, "purge_job_"+state, map[string]any{"stats": stats, "warnings": j.warningsCopy()})
 	rt.AuditResult(j.a, "", "🧹 冲水任务结束 · "+summary)
-	if !j.render(rt) {
+	if j.proxy != nil {
+		if j.proxy.capped {
+			summary += fmt.Sprintf("。到了一次最多 %d 条的上限，剩下的没删", j.proxy.max)
+		}
+		j.proxy.done(PurgeOutcome{OK: state == jobDone, Deleted: stats.Deleted, Text: summary, Warnings: j.warningsCopy()})
+	} else if !j.render(rt) {
 		rt.DM(j.a.ActorID, fmt.Sprintf("你发起的冲水任务（编号 %s）%s", j.a.ID, summary))
 	}
 	time.AfterFunc(jobKeep, func() { jobs.remove(j.a.ID) })

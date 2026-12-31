@@ -79,7 +79,7 @@ func (c *aiClient) complete(ctx context.Context, model string, msgs []chatMessag
 		return "", c.scrub(err)
 	}
 	if text == "" {
-		return "", errors.New("AI 没有回任何内容")
+		return "", errors.New("AI响应为空")
 	}
 	return text, nil
 }

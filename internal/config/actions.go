@@ -67,10 +67,6 @@ var knownActions = map[string]string{
 	"notify_push":      "推送通知（@ 通知身份组）",
 	// 数据统计（替代已停用的 Odysseia-Stats）：只读，结果只有自己看得到
 	"stats_view": "查看数据统计",
-	// 答题验证（/验证）
-	"verify_admin": "管理答题验证",
-	"verify_query": "查询成员答题状态",
-	"verify_reset": "重置成员答题记录",
 	// 分服受控邀请（/分服受控邀请）
 	"invite_request":   "申请分服邀请码",
 	"invite_view":      "查看受控邀请配置和记录",
@@ -94,12 +90,6 @@ var knownActions = map[string]string{
 	"mid_warn":      "中层警告",
 	"mid_untimeout": "中层解除禁言",
 	"mid_config":    "修改中层配置",
-	// 答疑组专用禁言（/答疑组禁言，用法与 Odysseia-Main 的同名指令兼容）。qa_timeout 禁言（可同时警告），
-	// qa_warn 只警告、禁言时附加警告。代码里有硬上限（禁言 7 天、警告 30 天），能力表的 max 可以再收紧。
-	"qa_timeout": "答疑组禁言",
-	"qa_warn":    "答疑组警告",
-	// /答疑组永封：理由固定、不删消息。不要写 approval: direct（封禁要发起人自己确认一次）。
-	"qa_ban": "答疑组永封",
 	// 赛事（/赛事、/查看赛事稿件、/管理 赛事）。都是上限：主办人＝申请人、审核员身份组这些细的判断在模块里，
 	// 与 TPB 的 contestPermissions.js 对应。
 	"contest_submit":   "赛事投稿、查看赛事稿件",

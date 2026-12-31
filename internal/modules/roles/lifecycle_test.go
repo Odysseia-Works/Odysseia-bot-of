@@ -1,6 +1,10 @@
 package roles
 
 import (
+	"context"
+	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,6 +51,21 @@ func TestNextLifeStepTerm(t *testing.T) {
 	lastAsk = start.Add(-day)
 	if s := step(31 * day); s != stepAsk {
 		t.Fatalf("旧的问询时间不算：%v", s)
+	}
+}
+
+// 留任改由别的 bot 问：到点也不问；规则存库再读出来还在。
+func TestTermHandledBy(t *testing.T) {
+	r := termRule(30 * day)
+	r.Term.HandledBy = "『某』"
+	start := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
+	if s := nextLifeStep(r, start, time.Time{}, start.Add(95*day)); s != stepNone {
+		t.Fatalf("不该再问：%v", s)
+	}
+	b, _ := json.Marshal(r)
+	back, _ := decodeRule("1", b)
+	if back.Term == nil || back.Term.HandledBy != "『某』" || !strings.Contains(timeLimitText(&back), "『某』") {
+		t.Fatalf("存库后丢了：%+v", back.Term)
 	}
 }
 
@@ -167,5 +186,21 @@ func TestStillHolds(t *testing.T) {
 	m := &discordgo.Member{Roles: []string{"1", "2"}}
 	if !stillHolds(m, "1") || stillHolds(m, "3") {
 		t.Fatal("按现有身份组判断")
+	}
+}
+
+// 改由别的 bot 问以后点旧私信的「卸任」「留任」：记录不变、不续期。
+func TestHandledByButtons(t *testing.T) {
+	ctx := context.Background()
+	rt := staleRuntime(t, memberFake{"keeps": `"10"`})
+	registry.set(map[string]config.RoleApply{"10": {Term: &config.ApplyTerm{AskEvery: config.Duration(30 * day), HandledBy: "『某』"}}})
+	list, _ := rt.Store.UserGrants(ctx, "g", "keeps")
+	for _, prefix := range []string{TermKeepPrefix, TermQuitPrefix} {
+		onTermButton(ctx, rt, &discordgo.InteractionCreate{Interaction: &discordgo.Interaction{ID: "1", Token: "t", User: &discordgo.User{ID: "keeps"}}},
+			prefix+strconv.FormatInt(list[0].ID, 10))
+		g, active, err := rt.Store.GetGrant(ctx, list[0].ID)
+		if err != nil || !active || !g.RenewedAt.IsZero() {
+			t.Fatalf("%s 改了状态：%+v active=%v err=%v", prefix, g, active, err)
+		}
 	}
 }

@@ -12,9 +12,8 @@
 # 模块名：punish roles threads archive backtop manage fourword creator voting botmsg（system 每个进程都带）。
 # 其他实例用 deploy/odysseia-bot@.service，配置放 /etc/odysseia-bot/instances/<名字>.yaml，token 用 set-token.sh <名字> 填。
 # instance: manage
-# 这个示例把 archive、threadclean 交给单独的归档实例（instance: archive，见 config/archive.example.yaml），
-# 所以这里不写这两个模块，否则会占住模块锁。
-# verify（答题验证）要先准备好题库和缓冲区身份组，准备好后加进 modules。
+# 这个示例把 archive 交给单独的归档实例（instance: archive，见 config/archive.example.yaml），
+# 所以这里不写这个模块，否则会占住模块锁。
 modules: [punish, midtier, roles, threads, backtop, manage, fourword, creator, voting, botmsg, selfmod, invite, stats, contest, autodelete, summary]
 # 以下模块默认没开，要用时加进上面的 modules：
 #   forumtitle  /论坛标题（权限见 grants 的「论坛标题」）
@@ -82,8 +81,6 @@ aliases:
   # 四字处罚
   四字公示频道: "200000000000000061"   # 四字处罚的公开提示发到这里
   四字处罚组: "200000000000000060"     # 四字处罚时换上的身份组
-  # 答题验证
-  缓冲区: "100000000000000202"         # 答题通过后先发的缓冲身份组
 
   # 分服受控邀请
   分服受控邀请log: "200000000000000097"   # 受控邀请日志频道
@@ -121,6 +118,7 @@ sync:
   ban: true
   timeout: true
   warn: true
+  kick: true    # 踢出两边一起踢；要删消息的只删发起的那边
 
 super_users: [owner]
 
@@ -128,6 +126,9 @@ super_users: [owner]
 # （能力表里有 honor_manage 的人，见 grants「荣誉身份组」）能动它；走正常申请、投票通过照常发。
 # 这里是初始名单，之后以数据库为准：admin 用 /管理 身份组 荣誉名单 加入、移出。
 honor_roles: [答疑AI, 答疑区志愿者, 创作者]
+# 上面这些组被管理手动摘掉后，本人不能在荣誉面板自己找回；写在这里的例外，摘掉了也能找回。
+# 要拦某个人，用 /管理 身份组 禁止领取。
+honor_self_restore: [创作者]
 
 # 计票资格：搬石公投、创作者认证（首楼反应数）只算持「已验证」（各服务器 roles.verified，
 # 没配的服务器不看这一条）且入服满 join_days 天的成员；被投票的本人、作品作者本人的反应不算。
@@ -249,15 +250,6 @@ grants:
       mid_untimeout:  {scope: [答疑区], approval: direct}
       channel_rename: {scope: [答疑区], approval: direct}
 
-  # /答疑组禁言 成员 时长 [原因] [图片] [警告天数]：答疑组专用的禁言指令，不弹面板。
-  # qa_timeout 禁言（可同时警告），qa_warn 只警告、禁言时附加警告；代码里的硬上限是禁言 7 天、警告 30 天，max 可以再收紧。
-  # approval: direct 提交即执行；不写就是本人确认一次。可以加 scope 限定频道。
-  - name: 答疑组禁言
-    roles: [答疑AI]
-    actions:
-      qa_timeout: {max: 7d, approval: direct}
-      qa_warn:    {max: 30d, approval: direct}
-      qa_ban:     {}   # /答疑组永封：理由固定「有效答题处罚满 3 次」，不删消息，本人确认一次
 
   - name: 记者
     roles: [记者]
@@ -280,9 +272,8 @@ grants:
     actions:
       role_unclaim: {roles: [答疑协管], approval: direct}
 
-  # 帖主自助：右键「删除消息」「标注/取消标注」「子区禁言/解除」（已被禁言就解除，否则禁言），
-  # 以及 /自助管理 菜单（慢速模式、修改标题、锁定并归档、删帖）。都只能在自己开的帖子里用。
-  # 删帖确认一次（确认卡，或 approval: direct 时菜单自己问一次）；其余能撤回的直接执行。
+  # 帖主在自己开的帖子里能做的事：右键「删除消息」「标注/取消标注」、/帖子 里的几项、/嵌入恢复。
+  # 删帖确认一次，其余能撤回的直接执行。
   - name: 帖主
     roles: [已验证]
     actions:
@@ -379,16 +370,6 @@ grants:
     actions:
       stats_view: {}
 
-  # 答题验证。成员答题、自助查状态只用面板按钮，不走能力表（新成员没有任何身份组）；管理用 /验证。
-  #   verify_admin  创建答题按钮、创建状态查询按钮、自动升级状态/暂停/恢复、手动升级检查、查看题库
-  #   verify_query  查询成员状态
-  #   verify_reset  重置成员（清除答题冷却和连续答错次数）
-  - name: 答题验证
-    roles: [管理组, admin1, admin2]
-    actions:
-      verify_admin: {approval: direct}
-      verify_query: {approval: direct}
-      verify_reset: {}
 
   # 分服受控邀请（/分服受控邀请）。
   # invite_request 是「能点入口按钮领邀请码」的资格。
@@ -631,6 +612,7 @@ offices:
 #   creator        作品条件：申请时填作品链接。reactions 首楼不重复反应数；min_post_age、sources 不写用 creator_review 的
 #   expire_after   发放后多久自动收回（私信本人、记日志）
 #   term           任期：ask_every 每隔多久私信问留任/卸任。点留任从点击时重新计期，不回复照旧留任，不会自动卸任
+#                  handled_by 留任改由别的 bot 问时写它的名字：不再私信，旧私信的按钮点了只提示、不改状态，现任记录照旧；删掉就恢复
 #   announce       领取、卸下的公示发到哪：不写＝任命公示区，off＝不公示，或者写频道（可以是子区，比如「XX 任免公示」）。
 #                  职务组（分类「中层」）标题叫任命/卸任公示，其他组叫身份组领取/卸下
 #   dm_approved / dm_rejected  通过、被拒时私信本人的话，可以用 {roleLabel} {roleName} {applicantMention} {cooldownDays} {cooldownNotice}
@@ -865,9 +847,6 @@ approval:
     role_bulk: 3           # 批量加减身份组（一次最多 200 人）
     mid_timeout: 30        # 中层禁言
     mid_warn: 30           # 中层警告
-    qa_timeout: 30         # /答疑组禁言
-    qa_warn: 30            # /答疑组禁言 只警告
-    qa_ban: 5              # /答疑组永封
     aff_punish: 20         # aff 处罚
     fourword_punish: 20    # 四字处罚
     forum_retag: 5         # 论坛换标签（一次改整个论坛的帖子）
@@ -876,11 +855,12 @@ approval:
   daily_targets:
     ban_batch: 500
   # 删了恢复不了的特殊情形，不管能力表写的什么，都要再有几位别的管理在待批准频道同意：
-  #   ban_delete_messages 封禁（含批量永封）时选了顺便删消息；purge_all_guild 冲水选了全服务器范围，或者范围大（超过 5 个频道、选了类别、往前删超过 31 天或全部历史）
-  #   kick_delete_messages 踢出时选了顺便删消息（不写＝本人确认即执行）
+  #   ban_delete_messages 单个封禁时选了顺便删消息；ban_batch_delete_messages 批量永封时选了顺便删消息（不写就跟 ban_delete_messages 一样）；purge_all_guild 冲水会删到 31 天以前的消息（含全部历史、「早于…」；只看时间，频道多少、是不是全服都一样）
+  #   kick_delete_messages 踢出时选了顺便删消息（写 0＝不用别的管理同意；不写也不加人，但启动时会提醒）
   # 删帖、删帖子首楼写在上面能力表里（thread_delete、delete_first_post 的 approvals）。
   escalate:
     ban_delete_messages: 3
+    ban_batch_delete_messages: 3
     kick_delete_messages: 3
     purge_all_guild: 3
 
@@ -954,6 +934,7 @@ four_word:
   warn: 14d
 
 # 通知身份组：/投票 通知身份组入口 发的面板上，成员可以自己勾选领取、退出的身份组（最多 25 个）。
+# 指令带「身份组」参数时只发那一个组的专用面板：一个按钮，点一下领取，再点一次取消。
 # 格式如下（role 写身份组名字或 ID，description 是面板上显示的说明）：
 #   - role: 活动通知
 #     description: 社区活动开始时会 @ 这个组
@@ -966,33 +947,6 @@ stats:
   enabled: true
   retention: 400d
 
-# 答题验证（/验证，模块 verify）。不写 verified_role＝不开。
-# 成员在验证面板（/验证 创建答题按钮，中英文各一条）点「开始答题」，每次随机抽 questions_per_quiz 道，
-# 全部答对：buffer_mode 开着就发 buffer_role（缓冲区），否则直接发 verified_role。
-# 缓冲区满 buffer_upgrade_after 自动升级为已验证（每 upgrade_interval 查一次，/验证 暂停自动升级 可以停）；
-# 成员也可以在状态查询面板（/验证 创建状态查询按钮）点「查看我的状态」，期满当场升级。
-# 在 attempt_reset 内连续答错 max_attempts_per_period 次，冷却 fail_cooldown[0]；之后再错冷却 fail_cooldown[1]。
-verify:
-  verified_role: 已验证
-  buffer_role: 缓冲区
-  buffer_mode: true
-  # upper_buffer_role: 高级缓冲区     # 可选的第二级缓冲组：只参与升级（upper_buffer_upgrade_after）和状态查询，不再新发；要用就加别名再打开
-  questions_per_quiz: 5
-  max_attempts_per_period: 3
-  attempt_reset: 24h
-  fail_cooldown: [10m, 60m]
-  buffer_upgrade_after: 8d
-  upper_buffer_upgrade_after: 3d
-  upgrade_interval: 1h
-  session_ttl: 10m               # 一次答题多久没答完就作废
-  # 题库文件，路径相对本配置文件。格式见 verify_questions.example.yaml
-  questions_file: verify_questions.example.yaml
-  # 答对后附加的提示。不写用代码内置的默认文案。
-  # messages:
-  #   buffer_success_zh: "\n✅ 已添加缓冲区身份组\n……"
-  #   buffer_success_en: "..."
-  #   verified_success_zh: "\n✅ 已添加已验证身份组"
-  #   verified_success_en: "\n✅ Verified role added"
 
 # 分服受控邀请（/分服受控邀请）：成员在主服入口消息上点「申请邀请码」，领一个只能用一次、限时的分服邀请码。
 # 分服有人加入时：有申请记录且在主服 → 放行；有记录但退了主服 → 踢出并拉黑；没记录但在主服 → 踢出；

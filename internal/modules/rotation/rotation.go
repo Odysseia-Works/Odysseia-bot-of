@@ -630,7 +630,7 @@ func (s *service) viewText(ctx context.Context, guildID, sub, roleID string) str
 func (s *service) handleButton(ctx context.Context, i *discordgo.InteractionCreate, id string) {
 	rt := s.rt
 	if i.Member == nil || i.Member.User == nil || i.GuildID == "" {
-		rt.ReplyEphemeral(i, "要在服务器里用。")
+		rt.ReplyEphemeral(i, "该功能只能在服务器中使用。")
 		return
 	}
 	uid := i.Member.User.ID
@@ -650,19 +650,19 @@ func (s *service) handleButton(ctx context.Context, i *discordgo.InteractionCrea
 			fail(err.Error())
 			return
 		}
-		text := fmt.Sprintf("✅ <@%s> 这个月继续担任 <@&%s>。", uid, r.RoleID)
+		text := fmt.Sprintf("✅ <@%s> 已确认继续担任 <@&%s>。", uid, r.RoleID)
 		if x.resp == respLeave {
-			text = fmt.Sprintf("👋 <@%s> 不再担任 <@&%s>，这轮结束时卸任。", uid, r.RoleID)
+			text = fmt.Sprintf("👋 <@%s> 已确认不再担任 <@&%s>，将在本轮结束时卸任。", uid, r.RoleID)
 		}
 		if _, err := rt.S.ChannelMessageSendComplex(i.ChannelID, &discordgo.MessageSend{Content: text,
 			AllowedMentions: &discordgo.MessageAllowedMentions{Users: []string{uid}}}); err != nil {
 			rt.Log.Warn("分管轮替：留任回答已记录但公开通知发送失败", "round", roundID, "err", err)
-			warn := "✅ 你的选择记下了，但频道里的公开确认没发出去，请让管理员检查频道权限。"
+			warn := "✅ 你的选择已记录，但公开确认发送失败，请联系管理员检查频道权限。"
 			rt.ReplyEphemeral(i, warn)
 			s.dmCopy(i.GuildID, i.ChannelID, uid, warn)
 			return
 		}
-		rt.ReplyEphemeral(i, "✅ 记下了，也在这个频道公布了。")
+		rt.ReplyEphemeral(i, "✅ 你的选择已记录，并已在当前频道公开确认。")
 		return
 	}
 	if roundID := readRoundID(id, idApply); roundID != 0 {
@@ -678,5 +678,5 @@ func (s *service) handleButton(ctx context.Context, i *discordgo.InteractionCrea
 		return
 	}
 	// custom_id 属于本模块但对不上，也明确结束交互，避免用户看到「应用无响应」
-	fail("这个按钮已经失效了，请用最新的面板。")
+	fail("该按钮已失效，请使用最新发布的面板。")
 }

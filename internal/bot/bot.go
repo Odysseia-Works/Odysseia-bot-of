@@ -4,7 +4,6 @@ package bot
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -222,6 +221,9 @@ func (b *Bot) dispatch(ctx context.Context, i *discordgo.InteractionCreate) {
 	// 两种都只放行自己的按钮。
 	if i.GuildID == "" || b.rt.Cfg.Guild(i.GuildID) == nil {
 		if !issueSyncComponent(b.rt.Cfg, i) && !dmComponent(i) {
+			if i.GuildID == "" && (i.Type == discordgo.InteractionMessageComponent || i.Type == discordgo.InteractionModalSubmit) {
+				b.deadComponent(i) // 私信里只有 bot 自己发的按钮，点了不能没反应
+			}
 			return
 		}
 	}
@@ -248,8 +250,15 @@ func (b *Bot) dispatch(ctx context.Context, i *discordgo.InteractionCreate) {
 				return
 			}
 		}
-		slog.Debug("没人处理的组件", "id", customID(i))
+		b.deadComponent(i)
 	}
+}
+
+// deadComponent 没有模块认领的按钮、菜单、表单（功能停用、改过名，或者旧程序留下的消息）：
+// 告诉点的人已经失效，并记一条警告，免得只显示「交互失败」又没人知道。
+func (b *Bot) deadComponent(i *discordgo.InteractionCreate) {
+	b.rt.Log.Warn("没人处理的按钮或表单", "id", customID(i), "guild", i.GuildID, "channel", i.ChannelID)
+	b.rt.ReplyEphemeral(i, "这个按钮已经失效了，请重新打开对应的功能；还是不行请联系管理组。")
 }
 
 func customID(i *discordgo.InteractionCreate) string {

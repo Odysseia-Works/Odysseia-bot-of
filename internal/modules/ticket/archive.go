@@ -329,6 +329,7 @@ func (m *Module) execArchive(ctx context.Context, rt *core.Runtime, a *core.Acti
 	if err != nil {
 		return "", err
 	}
+	now := time.Now() // 归档时间＝开始读消息的时间：删频道前拿它查后来又发的消息
 	msgs, truncated, err := fetchAll(ctx, rt, a.ChannelID)
 	if err != nil {
 		return "", fmt.Errorf("读取频道消息失败：%s", core.ExplainError(err))
@@ -353,7 +354,6 @@ func (m *Module) execArchive(ctx context.Context, rt *core.Runtime, a *core.Acti
 			catName = cat.Name
 		}
 	}
-	now := time.Now()
 	title := "投诉归档 - " + typeName(cfg, t.TypeID, false) + "（" + ticketName(t.Number) + "）"
 	doc := &exportDoc{Title: title, HeaderLines: archiveHeader(cfg, t, ch.Name, now), Messages: msgs, Roles: roleNames(rt, a.GuildID)}
 	file, err := buildArchive(doc, images, avatars, uploadLimit(cfg, tier), warnings)
@@ -418,6 +418,22 @@ func archiveStillThere(ctx context.Context, rt *core.Runtime, link string) bool 
 	return err == nil && msg != nil && len(msg.Attachments) > 0
 }
 
+// newSince 频道里 at 之后真人发的消息数（最多数 100 条）。
+func newSince(ctx context.Context, rt *core.Runtime, channelID string, at time.Time) (int, error) {
+	after := strconv.FormatInt((at.UnixMilli()-1420070400000)<<22, 10) // 时间换算成消息 ID
+	msgs, err := rt.S.ChannelMessages(channelID, 100, "", after, "", discordgo.WithContext(ctx))
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, msg := range msgs {
+		if msg.Author != nil && !msg.Author.Bot && (msg.Type == discordgo.MessageTypeDefault || msg.Type == discordgo.MessageTypeReply) {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (m *Module) execDelete(ctx context.Context, rt *core.Runtime, a *core.Action) (string, error) {
 	t, err := m.liveTicket(ctx, a.ChannelID)
 	if err != nil {
@@ -428,6 +444,12 @@ func (m *Module) execDelete(ctx context.Context, rt *core.Runtime, a *core.Actio
 	}
 	if !archiveStillThere(ctx, rt, t.ArchiveURL) {
 		return "", errors.New("归档频道里找不到这个工单的归档文件了（可能被删了）。请先重新归档，再删除频道")
+	}
+	// 归档不会关掉发言：之后又补发的消息不在归档里，删了就找不回来
+	if n, err := newSince(ctx, rt, a.ChannelID, t.ArchivedAt); err != nil {
+		return "", fmt.Errorf("查归档之后有没有新消息失败，先没有删：%s", core.ExplainError(err))
+	} else if n > 0 {
+		return "", fmt.Errorf("归档之后又有 %d 条新消息，不在归档文件里，所以没有删。请用 /工单 强制归档 重新归档，再删除频道", n)
 	}
 	if _, err := rt.S.ChannelDelete(a.ChannelID, discordgo.WithContext(ctx), core.AuditReason("工单已归档，删除频道（操作编号 "+a.ID+"）")); err != nil {
 		return "", err

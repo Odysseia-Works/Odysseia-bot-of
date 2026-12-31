@@ -355,7 +355,7 @@ func TestFlowAuthorSelfFix(t *testing.T) {
 		t.Fatalf("作者改完应结案：%s", c.State)
 	}
 	last := h.api.sendsTo(tThread)
-	if !strings.Contains(last[len(last)-1].msg.Content, "自己改好了") {
+	if !strings.Contains(last[len(last)-1].msg.Content, "已自行完成调整") {
 		t.Errorf("应在帖子里说明作者已自行调整：%q", last[len(last)-1].msg.Content)
 	}
 	// 结案后到期复查不再动手
@@ -408,7 +408,7 @@ func TestFlowAppealWithoutLLMEscalates(t *testing.T) {
 		t.Errorf("太短的申诉应被拒：%s", got)
 	}
 	got := h.svc.submitAppeal(ctx, c.ID, appealIn{userID: tAuthor, text: "这是两个不同的故事线", route: "ai", channelID: tThread})
-	if !strings.Contains(got, "已申请人工复核") {
+	if !strings.Contains(got, "已提请人工复核") {
 		t.Fatalf("没配模型时申诉应直接转人工：%s", got)
 	}
 	c, _ = h.svc.st.Case(ctx, c.ID)

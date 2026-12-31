@@ -42,9 +42,13 @@ func lookupPrior(ctx context.Context, rt *core.Runtime, gid, uid string, now tim
 		p.MuteUntil = *m.CommunicationDisabledUntil
 	}
 	if rt.Store != nil {
+		from := []string{gid}
+		if rt.Cfg != nil {
+			from = warnGuilds(rt, gid) // 警告两边同步，另一个服务器发的也算
+		}
 		if list, err := rt.Store.ListPunishments(ctx, uid, 50); err == nil {
 			for _, q := range list {
-				if q.Kind != "warn" || q.GuildID != gid || store.IsHistorySource(q.Source) || !q.RevokedAt.IsZero() || !q.LiftedAt.IsZero() {
+				if q.Kind != "warn" || !slices.Contains(from, q.GuildID) || store.IsHistorySource(q.Source) || !q.RevokedAt.IsZero() || !q.LiftedAt.IsZero() {
 					continue
 				}
 				if q.ExpiresAt.IsZero() {

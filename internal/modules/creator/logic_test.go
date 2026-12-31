@@ -61,17 +61,17 @@ func TestTexts(t *testing.T) {
 	p := post{GuildName: "类脑", ForumName: "角色卡", Name: "我的帖子", Link: "https://discord.com/channels/1/2", CreatedAt: now.Add(-70*time.Hour - 30*time.Minute)}
 
 	got := msgTooNew(p, 72*time.Hour, now)
-	for _, want := range []string{"**暂不能审核：帖子发布时间不够**", "发布满 **72 小时**才能", "还要等：**1 小时 30 分钟**", "• 帖子：我的帖子", "[打开帖子](https://discord.com/channels/1/2)"} {
+	for _, want := range []string{"**审核未通过 — 帖子发布时间不足**", "发布满 **72 小时**后", "距离可提交还需：**1 小时 30 分钟**", "• 帖子：我的帖子", "[点击查看](https://discord.com/channels/1/2)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("发布时间不足的提示缺少 %q：\n%s", want, got)
 		}
 	}
 	got = msgNotEnough(p, 3, 5)
-	if !strings.Contains(got, "现在有 **3** 位不同成员点了反应，要 **5** 位才能通过") {
+	if !strings.Contains(got, "当前有 **3** 个独特用户的反应，需要达到 **5** 个独特用户的反应") {
 		t.Errorf("反应不够的提示：\n%s", got)
 	}
 	got = passedText(p, 7, 5)
-	for _, want := range []string{"**作品达标！**", "已经有 **7** 位不同成员点了反应", "• 不同成员反应数：7/5", "• 服务器：类脑"} {
+	for _, want := range []string{"**作品审核通过！**", "已获得 **7** 个独特用户的反应", "• 不重复反应用户数：7/5", "• 服务器：类脑"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("通过的提示缺少 %q：\n%s", want, got)
 		}
@@ -79,10 +79,10 @@ func TestTexts(t *testing.T) {
 	if got := msgForumDenied(p); !strings.Contains(got, "• 论坛：角色卡") {
 		t.Errorf("论坛不在范围的提示：\n%s", got)
 	}
-	if got := entryText(5, "99"); !strings.Contains(got, "帖子要有 **5** 位不同成员点反应") || !strings.Contains(got, "会获得 <@&99> 身份组") {
+	if got := entryText(5, "99"); !strings.Contains(got, "作品需要达到 **5** 个反应") || !strings.Contains(got, "将获得 <@&99> 身份组") {
 		t.Errorf("入口消息：\n%s", got)
 	}
-	if got := entryDone("10", 5, "99", "777"); !strings.Contains(got, "**所在频道：** <#10>") || !strings.Contains(got, "`777`") {
+	if got := entryDone("10", 5, "99", "777"); !strings.Contains(got, "**当前频道：** <#10>") || !strings.Contains(got, "`777`") {
 		t.Errorf("入口设置完成的回复：\n%s", got)
 	}
 }

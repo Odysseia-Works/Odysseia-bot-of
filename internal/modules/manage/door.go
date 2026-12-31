@@ -46,14 +46,14 @@ var resumeRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$`)
 func parseResumeTime(input string, now time.Time) (time.Time, error) {
 	v := strings.TrimSpace(input)
 	if !resumeRe.MatchString(v) {
-		return time.Time{}, errors.New("恢复时间要写成 YYYY-MM-DD HH:mm（北京时间）")
+		return time.Time{}, errors.New("恢复时间格式错误，请使用 YYYY-MM-DD HH:mm（北京时间）")
 	}
 	t, err := time.ParseInLocation("2006-01-02 15:04", v, beijing)
 	if err != nil {
-		return time.Time{}, errors.New("没有这个时间，请检查年月日和时分")
+		return time.Time{}, errors.New("无效的恢复时间，请检查年月日和时分")
 	}
 	if t.Sub(now) < minResumeLead {
-		return time.Time{}, errors.New("恢复时间至少要在 1 小时以后")
+		return time.Time{}, errors.New("预约恢复时间必须至少提前 1 小时")
 	}
 	return t, nil
 }
@@ -67,7 +67,7 @@ func pauseUntil(now, resumeAt time.Time) (time.Time, error) {
 		until = resumeAt
 	}
 	if !until.After(now) {
-		return time.Time{}, errors.New("恢复时间要晚于现在")
+		return time.Time{}, errors.New("预约恢复时间必须晚于当前时间")
 	}
 	return until, nil
 }
@@ -204,7 +204,7 @@ func closeDoor(ctx context.Context, db *sql.DB, api inviteAPI, guildID, actorID,
 	}
 	prev, _ := api.PausedUntil(ctx, guildID)
 	if err := api.SetPause(ctx, guildID, until, "关门 操作编号 "+actionID+" 发起人 "+actorID); err != nil {
-		return time.Time{}, fmt.Errorf("没能暂停邀请，自动托管没有开启：%s", doorError(err))
+		return time.Time{}, fmt.Errorf("暂停邀请失败，未启用自动托管：%s", doorError(err))
 	}
 	if err := upsertPause(ctx, db, pauseRecord{GuildID: guildID, ResumeAt: resumeAt, EnabledBy: actorID}, actionID, now); err != nil {
 		back := time.Time{}
@@ -212,9 +212,9 @@ func closeDoor(ctx context.Context, db *sql.DB, api inviteAPI, guildID, actorID,
 			back = prev
 		}
 		if rerr := api.SetPause(ctx, guildID, back, "关门失败回滚 操作编号 "+actionID); rerr != nil {
-			return time.Time{}, fmt.Errorf("托管状态没存上，也没能把邀请改回原来的状态：%v；改回时出错：%s", err, doorError(rerr))
+			return time.Time{}, fmt.Errorf("保存托管状态失败，且无法恢复之前的邀请状态：%v；恢复失败：%s", err, doorError(rerr))
 		}
-		return time.Time{}, fmt.Errorf("没能暂停邀请，自动托管没有开启：托管状态没存上：%v", err)
+		return time.Time{}, fmt.Errorf("暂停邀请失败，未启用自动托管：保存托管状态失败：%v", err)
 	}
 	return until, nil
 }
@@ -228,7 +228,7 @@ func openDoor(ctx context.Context, db *sql.DB, api inviteAPI, guildID, why strin
 		return false, err
 	}
 	if err := api.SetPause(ctx, guildID, time.Time{}, why); err != nil {
-		return true, errors.New("自动托管停了，但 Discord 那边没能恢复邀请。bot 不会再续期，这次暂停会在 Discord 原定的截止时间自己结束。出错原因：" + doorError(err))
+		return true, errors.New("自动托管已停止，但 Discord 恢复邀请失败。Bot 不会再次续期；当前暂停将在 Discord 原截止时间自然结束。错误：" + doorError(err))
 	}
 	return true, nil
 }
@@ -303,7 +303,7 @@ func dueSweep(ctx context.Context, db *sql.DB, api inviteAPI, now time.Time, log
 func doorError(err error) string {
 	var re *discordgo.RESTError
 	if errors.As(err, &re) && re.Response != nil && re.Response.StatusCode == 403 {
-		return "bot 没有「管理服务器（Manage Guild）」权限"
+		return "Bot 缺少“管理服务器（Manage Guild）”权限"
 	}
 	return core.ExplainError(err)
 }
@@ -322,7 +322,7 @@ func doorLoop(ctx context.Context, rt *core.Runtime) {
 		}
 		now := time.Now()
 		for _, gid := range dueSweep(ctx, db, api, now, logf) {
-			rt.Audit(gid, "**开门** · 到了预约时间，服务器邀请已自动恢复，托管结束")
+			rt.Audit(gid, "**开门** · 到了预约的恢复时间，服务器邀请已自动恢复，自动托管已停止")
 		}
 		if doRenew {
 			renewSweep(ctx, db, api, now, logf)
@@ -376,13 +376,13 @@ func (doorHandler) Request(ctx context.Context, rt *core.Runtime, a *core.Action
 
 func (h doorHandler) Describe(_ *core.Runtime, a *core.Action) []string {
 	if h.kind == kindResume {
-		return []string{"操作：开门（结束托管，恢复服务器邀请）"}
+		return []string{"操作：开门（停止邀请暂停托管，恢复服务器邀请）"}
 	}
-	lines := []string{"操作：关门（暂停服务器邀请，bot 自动续期）"}
+	lines := []string{"操作：关门（暂停服务器邀请，由 bot 自动续期）"}
 	if t := resumeAtOf(a); !t.IsZero() {
 		lines = append(lines, fmt.Sprintf("恢复时间：%s（北京时间）", formatBeijing(t)))
 	} else {
-		lines = append(lines, "恢复时间：不自动恢复，等 /管理 开门")
+		lines = append(lines, "恢复时间：不自动恢复，直到执行 /管理 开门")
 	}
 	return lines
 }
@@ -399,9 +399,9 @@ func (h doorHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Acti
 			return "", err
 		}
 		if !managed {
-			return "ℹ️ 这个服务器没有在 bot 托管中，Discord 后台的安全设置没有动。", nil
+			return "ℹ️ 当前服务器未由 Bot 托管，未修改 Discord 后台的安全措施。", nil
 		}
-		return "🔓 **开门了：服务器邀请已恢复，托管结束。**", nil
+		return "🔓 **已开门：自动托管已停止，服务器邀请已恢复。**", nil
 	}
 	resumeAt := resumeAtOf(a)
 	until, err := closeDoor(ctx, db, api, a.GuildID, a.ActorID, a.ID, resumeAt, time.Now())
@@ -412,15 +412,15 @@ func (h doorHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Acti
 }
 
 func closeDoorText(until, resumeAt time.Time) string {
-	mode := "不设恢复时间，bot 会一直托管，等 `/管理 开门` 再恢复邀请。"
+	mode := "已启用无限期托管，直到执行 `/管理 开门` 才恢复邀请。"
 	if !resumeAt.IsZero() {
-		mode = fmt.Sprintf("会在 **%s（北京时间）** 自动恢复邀请。", formatBeijing(resumeAt))
+		mode = fmt.Sprintf("预约在 **%s（北京时间）** 自动恢复邀请。", formatBeijing(resumeAt))
 	}
 	return strings.Join([]string{
-		"🔒 **关门了：服务器邀请已暂停**",
+		"🔒 **已关门：服务器邀请已暂停**",
 		"",
 		mode,
-		fmt.Sprintf("Discord 这边的暂停到：<t:%d:F>", until.Unix()),
-		"Discord 每次最多暂停 24 小时，bot 会在到期前自动续上。",
+		fmt.Sprintf("Discord 当前暂停截止：<t:%d:F>", until.Unix()),
+		"Bot 会在 Discord 的 24 小时限制到期前自动续期。",
 	}, "\n")
 }

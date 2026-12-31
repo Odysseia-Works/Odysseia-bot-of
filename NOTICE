@@ -1,15 +1,18 @@
-Required Notice: Copyright 2026 Odysseia-Works contributors (https://github.com/Odysseia-Works/Odysseia-bot-of)
+Copyright (C) 2026 Odysseia-Works contributors (https://github.com/Odysseia-Works/Odysseia-bot-of)
 
-本项目按 PolyForm Noncommercial License 1.0.0 授权（见 LICENSE）：可以查看、修改、自己部署，
-但不能用于商业目的。
+本项目按 GNU Affero General Public License v3.0（AGPL-3.0，见 LICENSE）发布：可以查看、修改、自己部署，
+也可以商用；发布改过的版本，或者把改过的版本作为 bot 提供给别人使用时，要按同一协议公开对应的源码。
 
-部分功能的设计和用法参考了以下 Discord bot（只参考了功能和交互方式，代码为本项目独立编写）：
-- The Parliament Bot（ESSEX-CV9/The-Parliament-Bot）
-- ManageBot（ESSEX-CV9/ManageBot）
-- Odysseia-Main（starowo/Odysseia-Main）
-- OdysseiaTicketBot（Creeper-of-Fire/OdysseiaTicketBot，MIT）：工单模块（internal/modules/ticket）的行为、界面文案和
-  工单编号的记法（归档频道里的「[投诉计数]已发布N」）参考它的投诉模块，代码为本项目重写；
-  沿用的界面文案按 MIT 许可使用：Copyright (c) 2026 Creeper_Of_Fire，许可全文见 https://opensource.org/license/mit
+部分功能的设计、用法和界面文案（按钮、卡片、提示语、指令说明）来自下面这些 Discord bot，
+代码为本项目用 Go 重新编写，沿用的内容版权归原作者：
+
+- The Parliament Bot（AGPL-3.0）：https://github.com/ESSEX-CV9/The-Parliament-Bot
+- ManageBot（AGPL-3.0）：https://github.com/ESSEX-CV9/ManageBot
+- OdysseiaTicketBot（MIT，Copyright (c) 2026 Creeper_Of_Fire，全文见 licenses/OdysseiaTicketBot.txt）：
+  https://github.com/Creeper-of-Fire/OdysseiaTicketBot
+  工单模块（internal/modules/ticket）的行为、界面文案和工单编号的记法（归档频道里的「[投诉计数]已发布N」）参考它的投诉模块。
+- Odysseia-Main：https://github.com/starowo/Odysseia-Main
+  aff 阶梯处罚、批量永封和右键菜单的用法参考了它，代码和文案是本项目自己写的。
 
 第三方数据：
 - internal/modules/titleguard/wordseg/data：中文分词词典和 HMM 模型（来自 jieba，MIT），许可见同目录 LICENSE；wordseg 的部分测试用例也取自 jieba 自带测试。

@@ -88,24 +88,24 @@ func parseOptions(text string) ([]string, error) {
 		}
 	}
 	if len(out) == 0 && strings.TrimSpace(text) == "" {
-		return nil, errors.New("请填写投票选项")
+		return nil, errors.New("投票选项不能为空")
 	}
 	if len(out) < 2 {
-		return nil, errors.New("投票选项至少要两个")
+		return nil, errors.New("至少需要两个投票选项")
 	}
 	if len(out) > maxOptions {
-		return nil, fmt.Errorf("投票选项最多%d个", maxOptions)
+		return nil, fmt.Errorf("投票选项不能超过%d个", maxOptions)
 	}
 	seen := map[string]bool{}
 	for _, o := range out {
 		if seen[o] {
-			return nil, errors.New("有重复的投票选项")
+			return nil, errors.New("投票选项不能重复")
 		}
 		seen[o] = true
 	}
 	for _, o := range out {
 		if utf8.RuneCountInString(o) > maxOptionLen {
-			return nil, fmt.Errorf("每个选项最多%d个字", maxOptionLen)
+			return nil, fmt.Errorf("单个选项长度不能超过%d个字符", maxOptionLen)
 		}
 	}
 	return out, nil
@@ -126,14 +126,14 @@ var leadingDigits = regexp.MustCompile(`^\d+`)
 func parseEndTime(text string) (int, error) {
 	s := strings.ToLower(strings.TrimSpace(text))
 	if s == "" {
-		return 0, errors.New("请填写结束时间")
+		return 0, errors.New("结束时间不能为空")
 	}
 	total, matched := 0, false
 	for _, u := range durationUnits {
 		for _, m := range u.re.FindAllStringSubmatch(s, -1) {
 			n, err := strconv.Atoi(m[1])
 			if err != nil {
-				return 0, errors.New("结束时间最长7天")
+				return 0, errors.New("结束时间不能超过7天")
 			}
 			total += n * u.min
 			matched = true
@@ -142,19 +142,19 @@ func parseEndTime(text string) (int, error) {
 	if !matched {
 		d := leadingDigits.FindString(s)
 		if d == "" {
-			return 0, errors.New("看不懂这个时间。可以写：30（分钟）、6d4h27m（6天4小时27分钟）、72h（72小时）、30min（30分钟）等")
+			return 0, errors.New("时间格式错误。支持格式：30（分钟）、6d4h27m（6天4小时27分钟）、72h（72小时）、30min（30分钟）等")
 		}
 		n, err := strconv.Atoi(d)
 		if err != nil {
-			return 0, errors.New("结束时间最长7天")
+			return 0, errors.New("结束时间不能超过7天")
 		}
 		total = n
 	}
 	if total <= 0 {
-		return 0, errors.New("结束时间要大于0")
+		return 0, errors.New("结束时间必须大于0")
 	}
 	if total > maxMinutes {
-		return 0, errors.New("结束时间最长7天")
+		return 0, errors.New("结束时间不能超过7天")
 	}
 	return total, nil
 }
@@ -216,7 +216,7 @@ func resolveRoles(text string, guildRoles []*discordgo.Role) ([]string, error) {
 		}
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("没找到这些身份组：%s", strings.Join(missing, ", "))
+		return nil, fmt.Errorf("找不到以下身份组: %s", strings.Join(missing, ", "))
 	}
 	return ids, nil
 }
@@ -277,7 +277,7 @@ func footer(v *Vote) *discordgo.MessageEmbedFooter {
 	if v.Anonymous {
 		kind = "匿名投票"
 	}
-	return &discordgo.MessageEmbedFooter{Text: fmt.Sprintf("%s · 投票 ID %s", kind, v.ID)}
+	return &discordgo.MessageEmbedFooter{Text: fmt.Sprintf("投票ID: %s | %s", v.ID, kind)}
 }
 
 // panelEmbed 进行中的投票面板。
@@ -286,26 +286,26 @@ func panelEmbed(v *Vote, t tally, now time.Time) *discordgo.MessageEmbed {
 	var b strings.Builder
 	switch {
 	case v.RealTime && total > 0:
-		b.WriteString("**目前的票数：**\n")
+		b.WriteString("**当前投票结果：**\n")
 		for i, opt := range v.Options {
-			fmt.Fprintf(&b, "%d️⃣ %s：%d 票（%s%%）\n%s\n\n", i+1, opt, t.count(i), percent(t.count(i), total), progressBar(t.count(i), total, 10))
+			fmt.Fprintf(&b, "%d️⃣ %s: %d票 (%s%%)\n%s\n\n", i+1, opt, t.count(i), percent(t.count(i), total), progressBar(t.count(i), total, 10))
 		}
-		fmt.Fprintf(&b, "共 %d 票\n\n", total)
+		fmt.Fprintf(&b, "总票数: %d\n\n", total)
 	case !v.RealTime:
-		b.WriteString("**选项：**\n")
+		b.WriteString("**投票选项：**\n")
 		for i, opt := range v.Options {
 			fmt.Fprintf(&b, "%d️⃣ %s\n", i+1, opt)
 		}
-		fmt.Fprintf(&b, "\n已有 %d 人投票\n\n", total)
+		fmt.Fprintf(&b, "\n总参与人数: %d\n\n", total)
 	default:
-		b.WriteString("**选项：**\n")
+		b.WriteString("**投票选项：**\n")
 		for i, opt := range v.Options {
 			fmt.Fprintf(&b, "%d️⃣ %s\n", i+1, opt)
 		}
 		b.WriteString("\n")
 	}
-	fmt.Fprintf(&b, "⏰ 截止时间：<t:%d:F>\n", v.EndAt.Unix())
-	fmt.Fprintf(&b, "⏱️ 结束于 <t:%d:R>", v.EndAt.Unix())
+	fmt.Fprintf(&b, "⏰ 投票截止: <t:%d:F>\n", v.EndAt.Unix())
+	fmt.Fprintf(&b, "⏱️ 剩余时间: <t:%d:R>", v.EndAt.Unix())
 	return &discordgo.MessageEmbed{
 		Title:       "📊 " + v.Title,
 		Description: b.String(),
@@ -335,7 +335,7 @@ func panelComponents(v *Vote) []discordgo.MessageComponent {
 	}
 	if !v.RealTime {
 		rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-			discordgo.Button{Label: "📈 看看现在的票数", Style: discordgo.SecondaryButton, CustomID: btnResult + v.ID},
+			discordgo.Button{Label: "📈 查看当前结果", Style: discordgo.SecondaryButton, CustomID: btnResult + v.ID},
 		}})
 	}
 	return rows
@@ -369,7 +369,7 @@ func resultEmbed(v *Vote, t tally, ended bool, now time.Time) *discordgo.Message
 	}
 
 	var b strings.Builder
-	b.WriteString("**投票结果：**\n\n")
+	b.WriteString("**最终投票结果：**\n\n")
 	for i, it := range items {
 		medal := fmt.Sprintf("%d️⃣", i+1)
 		switch i {
@@ -381,7 +381,7 @@ func resultEmbed(v *Vote, t tally, ended bool, now time.Time) *discordgo.Message
 			medal = "🥉"
 		}
 		fmt.Fprintf(&b, "%s **%s**\n", medal, it.opt)
-		fmt.Fprintf(&b, "%s %d 票（%s%%）\n", progressBar(len(it.voters), total, 15), len(it.voters), percent(len(it.voters), total))
+		fmt.Fprintf(&b, "%s %d票 (%s%%)\n", progressBar(len(it.voters), total, 15), len(it.voters), percent(len(it.voters), total))
 		if !v.Anonymous && len(it.voters) > 0 {
 			show := it.voters
 			if len(show) > perOption {
@@ -396,23 +396,23 @@ func resultEmbed(v *Vote, t tally, ended bool, now time.Time) *discordgo.Message
 				if len(show) > 0 {
 					b.WriteString(" ")
 				}
-				fmt.Fprintf(&b, "等，共 %d 人", len(it.voters))
+				fmt.Fprintf(&b, "等 %d 人", len(it.voters))
 			}
 			b.WriteString("\n")
 		}
 		b.WriteString("\n")
 	}
-	fmt.Fprintf(&b, "🗳️ 共 %d 票", total)
+	fmt.Fprintf(&b, "🗳️ 总票数: %d", total)
 
 	e := &discordgo.MessageEmbed{
-		Title:       fmt.Sprintf("📊 %s · 结果", v.Title),
+		Title:       fmt.Sprintf("📊 %s - 投票结果", v.Title),
 		Description: b.String(),
 		Color:       colorResult,
 		Footer:      footer(v),
 		Timestamp:   now.Format(time.RFC3339),
 	}
 	if ended {
-		e.Title = fmt.Sprintf("🔒 %s · 已结束", v.Title)
+		e.Title = fmt.Sprintf("🔒 %s - 投票已结束", v.Title)
 		e.Color = colorEnded
 	}
 	return e

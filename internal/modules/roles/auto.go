@@ -20,6 +20,7 @@ func (m *Module) onMemberUpdate(ctx context.Context, rt *core.Runtime, ev *disco
 	}
 	if rt.Cfg.Guild(ev.GuildID) != nil {
 		recordHonorsAsync(ctx, rt, ev.GuildID, ev.User.ID, ev.Roles)
+		m.onRolesLost(ctx, rt, ev.GuildID, ev.User.ID, ev.Roles)
 	}
 	if len(rt.Cfg.Offices.Prerequisites) == 0 || rt.Cfg.Guild(ev.GuildID) == nil {
 		return

@@ -89,12 +89,12 @@ func TestParseOptions(t *testing.T) {
 		t.Fatalf("got %v %v", got, err)
 	}
 	cases := map[string]string{
-		"":                             "请填写投票选项",
-		"  ":                           "请填写投票选项",
-		"只有一个":                         "投票选项至少要两个",
-		"a,b,a":                        "有重复的投票选项",
-		"1,2,3,4,5,6,7,8,9,10,11":      "投票选项最多10个",
-		"a," + strings.Repeat("长", 51): "每个选项最多50个字",
+		"":                             "投票选项不能为空",
+		"  ":                           "投票选项不能为空",
+		"只有一个":                         "至少需要两个投票选项",
+		"a,b,a":                        "投票选项不能重复",
+		"1,2,3,4,5,6,7,8,9,10,11":      "投票选项不能超过10个",
+		"a," + strings.Repeat("长", 51): "单个选项长度不能超过50个字符",
 	}
 	for in, want := range cases {
 		if _, err := parseOptions(in); err == nil || err.Error() != want {
@@ -129,14 +129,14 @@ func TestParseEndTime(t *testing.T) {
 		}
 	}
 	bad := map[string]string{
-		"":                     "请填写结束时间",
-		"0":                    "结束时间要大于0",
-		"0m":                   "结束时间要大于0",
-		"10081":                "结束时间最长7天",
-		"8d":                   "结束时间最长7天",
-		"6d24h1m":              "结束时间最长7天",
-		"明天":                   "看不懂这个时间",
-		"99999999999999999999": "结束时间最长7天",
+		"":                     "结束时间不能为空",
+		"0":                    "结束时间必须大于0",
+		"0m":                   "结束时间必须大于0",
+		"10081":                "结束时间不能超过7天",
+		"8d":                   "结束时间不能超过7天",
+		"6d24h1m":              "结束时间不能超过7天",
+		"明天":                   "时间格式错误",
+		"99999999999999999999": "结束时间不能超过7天",
 	}
 	for in, want := range bad {
 		if _, err := parseEndTime(in); err == nil || !strings.HasPrefix(err.Error(), want) {
@@ -175,7 +175,7 @@ func TestResolveRoles(t *testing.T) {
 	if err != nil || strings.Join(got, ",") != "111111111111111111,222222222222222222" {
 		t.Fatalf("got %v %v", got, err)
 	}
-	if _, err := resolveRoles("赛博议员,不存在,333333333333333333", roles); err == nil || err.Error() != "没找到这些身份组：不存在, 333333333333333333" {
+	if _, err := resolveRoles("赛博议员,不存在,333333333333333333", roles); err == nil || err.Error() != "找不到以下身份组: 不存在, 333333333333333333" {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -221,10 +221,10 @@ func TestPanelEmbed(t *testing.T) {
 	v := testVote()
 	now := time.Unix(1_799_990_000, 0)
 	e := panelEmbed(v, make(tally, 3), now)
-	if e.Title != "📊 午饭" || !strings.Contains(e.Description, "**选项：**\n1️⃣ 面\n2️⃣ 饭\n3️⃣ 粥\n\n⏰") {
+	if e.Title != "📊 午饭" || !strings.Contains(e.Description, "**投票选项：**\n1️⃣ 面\n2️⃣ 饭\n3️⃣ 粥\n\n⏰") {
 		t.Fatalf("没人投时：%q", e.Description)
 	}
-	if e.Footer.Text != "实名投票 · 投票 ID "+testVoteID {
+	if e.Footer.Text != "投票ID: "+testVoteID+" | 实名投票" {
 		t.Fatalf("页脚：%q", e.Footer.Text)
 	}
 	if !strings.Contains(e.Description, "<t:1800000000:F>") || !strings.Contains(e.Description, "<t:1800000000:R>") {
@@ -233,16 +233,16 @@ func TestPanelEmbed(t *testing.T) {
 
 	tl := tally{{"u1", "u2"}, {"u3"}, nil}
 	e = panelEmbed(v, tl, now)
-	if !strings.Contains(e.Description, "1️⃣ 面：2 票（66.7%）\n▰▰▰▰▰▰▰▱▱▱\n\n") || !strings.Contains(e.Description, "共 3 票\n\n") {
+	if !strings.Contains(e.Description, "1️⃣ 面: 2票 (66.7%)\n▰▰▰▰▰▰▰▱▱▱\n\n") || !strings.Contains(e.Description, "总票数: 3\n\n") {
 		t.Fatalf("实时显示：%q", e.Description)
 	}
 
 	v.RealTime, v.Anonymous = false, true
 	e = panelEmbed(v, tl, now)
-	if strings.Contains(e.Description, "票（") || !strings.Contains(e.Description, "已有 3 人投票") {
+	if strings.Contains(e.Description, "票 (") || !strings.Contains(e.Description, "总参与人数: 3") {
 		t.Fatalf("不实时显示不该有票数：%q", e.Description)
 	}
-	if !strings.HasPrefix(e.Footer.Text, "匿名投票") {
+	if !strings.HasSuffix(e.Footer.Text, "匿名投票") {
 		t.Fatal("匿名页脚不对")
 	}
 }
@@ -251,7 +251,7 @@ func TestResultEmbed(t *testing.T) {
 	v := testVote()
 	tl := tally{{"u1"}, {"u2", "u3"}, nil}
 	e := resultEmbed(v, tl, false, time.Now())
-	if e.Title != "📊 午饭 · 结果" || e.Color != colorResult {
+	if e.Title != "📊 午饭 - 投票结果" || e.Color != colorResult {
 		t.Fatalf("标题/颜色：%q %x", e.Title, e.Color)
 	}
 	d := e.Description
@@ -260,7 +260,7 @@ func TestResultEmbed(t *testing.T) {
 	if iFan < 0 || iMian < iFan || iZhou < iMian {
 		t.Fatalf("排序不对：%q", d)
 	}
-	if !strings.Contains(d, "👥 <@u2>, <@u3>\n") || !strings.HasSuffix(d, "🗳️ 共 3 票") {
+	if !strings.Contains(d, "👥 <@u2>, <@u3>\n") || !strings.HasSuffix(d, "🗳️ 总票数: 3") {
 		t.Fatalf("实名应列出投票人：%q", d)
 	}
 
@@ -269,7 +269,7 @@ func TestResultEmbed(t *testing.T) {
 	if strings.Contains(e.Description, "<@") {
 		t.Fatal("匿名投票不该列出投票人")
 	}
-	if e.Title != "🔒 午饭 · 已结束" || e.Color != colorEnded {
+	if e.Title != "🔒 午饭 - 投票已结束" || e.Color != colorEnded {
 		t.Fatalf("结束后的标题/颜色：%q %x", e.Title, e.Color)
 	}
 
@@ -293,7 +293,7 @@ func TestResultEmbedManyVoters(t *testing.T) {
 	if n := utf8.RuneCountInString(e.Description); n > 4096 {
 		t.Fatalf("描述 %d 字，超过上限", n)
 	}
-	if !strings.Contains(e.Description, "等，共 1000 人") || !strings.Contains(e.Description, "共 3000 票") {
+	if !strings.Contains(e.Description, "等 1000 人") || !strings.Contains(e.Description, "总票数: 3000") {
 		t.Fatalf("应显示总人数：%q", e.Description[len(e.Description)-200:])
 	}
 }
@@ -367,5 +367,29 @@ func TestVoteCommandMerged(t *testing.T) {
 	}
 	if strings.Join(subs, ",") != "开启,通知身份组入口,查看通知配置" {
 		t.Fatalf("子指令不对：%v", subs)
+	}
+}
+
+// 单个组的专用面板：只讲这一个组，按钮带组 ID；点一下领取，已经有了再点是取消。
+func TestNotifySinglePanel(t *testing.T) {
+	const role, other = "100000000000000077", "100000000000000088"
+	cfg := &config.Config{NotifyRoles: []config.NotifyRole{{Role: other, Description: "别的通知"}, {Role: role, Description: "发公告时会 @ 这个组"}}}
+	if notifyRoleOf(cfg, "100000000000000099") != nil {
+		t.Fatal("不在 notify_roles 里的组不能发面板")
+	}
+	send := singlePanel("公告通知", notifyRoleOf(cfg, role))
+	e := send.Embeds[0]
+	if !strings.Contains(e.Title, "公告通知") || !strings.Contains(e.Description, "发公告时会 @ 这个组") || strings.Contains(e.Description, "别的通知") {
+		t.Fatalf("面板内容不对：%+v", e)
+	}
+	btns := send.Components[0].(discordgo.ActionsRow).Components
+	if len(btns) != 1 || btns[0].(discordgo.Button).CustomID != btnNotifyToggle+role {
+		t.Fatalf("按钮不对：%+v", btns)
+	}
+	if a := toggleAction("1", role, []string{other}); a.Extra["add"] != role || a.Extra["remove"] != "" || a.Targets[0] != "1" {
+		t.Fatalf("没有这个组时应该是领取：%+v", a)
+	}
+	if a := toggleAction("1", role, []string{other, role}); a.Extra["remove"] != role || a.Extra["add"] != "" {
+		t.Fatalf("已经有了应该是取消：%+v", a)
 	}
 }

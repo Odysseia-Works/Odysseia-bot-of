@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# 填告警 webhook（备份失败、bot 异常退出时发消息）和外部心跳网址（healthchecks.io 之类）。
+# 填告警 webhook（备份失败、bot 异常退出时发消息）、备用网址和外部心跳网址（healthchecks.io 之类）。
 # 在自己电脑上运行：  ssh -t odysseia-bot sudo /usr/local/sbin/odysseia-bot-set-alert
 # 粘贴时不显示；直接回车＝这一项不改。
 #   ALERT_WEBHOOK_URL → /etc/odysseia-bot/alert.env（只给告警脚本用，bot 进程拿不到）
+#   ALERT_FALLBACK_URL → 同一个文件（webhook 发不出去时改走这里，healthchecks.io 单独一个检查）
 #   HEARTBEAT_URL     → /etc/odysseia-bot/env（bot 每 5 分钟 GET 一次），写入后重启 bot
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "要用 sudo 运行"; exit 1; }
@@ -26,6 +27,15 @@ if [ -n "$w" ]; then
   /usr/local/sbin/odysseia-bot-alert --msg "✅ odysseia-bot 告警测试（set-alert.sh）" "test-$(date +%s)" && echo "已发送，去频道里看看。"
 fi
 unset w
+
+read -rsp "备用告警网址（healthchecks.io 另建一个检查，不要和心跳共用；回车跳过）：" b; echo
+b="$(printf '%s' "$b" | tr -d '[:space:]')"
+if [ -n "$b" ]; then
+  case "$b" in https://*) ;; *) echo "要以 https:// 开头，没有写入"; exit 1 ;; esac
+  put /etc/odysseia-bot/alert.env ALERT_FALLBACK_URL "$b"
+  echo "备用告警网址已写入。"
+fi
+unset b
 
 read -rsp "外部心跳网址（比如 https://hc-ping.com/xxxx；回车跳过）：" h; echo
 h="$(printf '%s' "$h" | tr -d '[:space:]')"

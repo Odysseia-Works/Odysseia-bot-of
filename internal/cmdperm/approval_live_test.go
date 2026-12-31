@@ -8,15 +8,16 @@ import (
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/policy"
 )
 
-// 配置里的确认方式：删不回来的要 3 位管理同意，能撤回的小操作直接执行。
+// 配置里的确认方式：删帖、删首楼要 3 位管理同意，能撤回的小操作直接执行。
 // 示例配置一定检查；private/config/config.yaml 存在时也检查，ID 都按别名取。
 func TestLiveApprovalLevels(t *testing.T) {
-	for _, path := range []string{"../../config/config.example.yaml", "../../private/config/config.yaml"} {
-		t.Run(path, func(t *testing.T) { checkApprovalLevels(t, path) })
+	// 封禁、批量永封、踢出时删消息，冲水删到一个月以前：示例配置要 3 位，我们线上的本人确认即执行
+	for path, deleteNeed := range map[string]int{"../../config/config.example.yaml": 3, "../../private/config/config.yaml": 0} {
+		t.Run(path, func(t *testing.T) { checkApprovalLevels(t, path, deleteNeed) })
 	}
 }
 
-func checkApprovalLevels(t *testing.T, path string) {
+func checkApprovalLevels(t *testing.T, path string, deleteNeed int) {
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		t.Skip("没有这个文件")
 	}
@@ -55,7 +56,9 @@ func checkApprovalLevels(t *testing.T, path string) {
 			t.Errorf("%s：%s/%d，应为 %s/%d", c.kind, d.Approval, d.Rule.Approvals, c.approval, c.need)
 		}
 	}
-	if cfg.Approval.Escalate["ban_delete_messages"] != 3 || cfg.Approval.Escalate["purge_all_guild"] != 3 {
-		t.Errorf("escalate：%v", cfg.Approval.Escalate)
+	for key, want := range map[string]int{"ban_delete_messages": deleteNeed, "ban_batch_delete_messages": deleteNeed, "kick_delete_messages": deleteNeed, "purge_all_guild": deleteNeed} {
+		if n, written := cfg.Approval.EscalateNeed(key); !written || n != want {
+			t.Errorf("escalate %s：%d（写了没有：%v），应为 %d", key, n, written, want)
+		}
 	}
 }

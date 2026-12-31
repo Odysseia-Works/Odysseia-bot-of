@@ -232,24 +232,24 @@ func TestEmbeds(t *testing.T) {
 	v := active(typeMute, day)
 	v.GuildID, v.TargetChannelID, v.TargetMessageID, v.TargetUserID, v.InitiatorID = "g", "c", "m", "u", "a"
 	e := r.startEmbed(v, 2, typeDelete, day)
-	if !strings.Contains(e.Description, "满 10 个🚫禁言 10 分钟，之后每票加 3 分钟 (☀️ 白天模式)") || len(e.Fields) != 1 {
+	if !strings.Contains(e.Description, "10个🚫开始禁言(10分钟)，每票+3分钟 (☀️ 白天模式)") || len(e.Fields) != 1 {
 		t.Errorf("禁言公告：%s %d", e.Description, len(e.Fields))
 	}
 	v.Count, v.Executed, v.MuteEndAt = 12, true, day.Add(time.Hour)
-	if d := r.liveMuteDesc(v, day); !strings.Contains(d, "**目前共禁言：** 16分钟") || !strings.Contains(d, "禁言已生效") {
+	if d := r.liveMuteDesc(v, day); !strings.Contains(d, "**当前总禁言时长：** 16分钟") || !strings.Contains(d, "已执行禁言") {
 		t.Errorf("实时更新：%s", d)
 	}
 	s := active(typeSerious, night)
 	s.SeriousBase, s.InitialPrev, s.EarlyDelete, s.OriginalDesc = 11, 1, true, "很恶心"
 	e = r.startEmbed(s, 0, "", night)
-	if !strings.HasPrefix(e.Title, "【严肃禁言】") || e.Fields[2].Value != "6小时" || e.Fields[3].Value != "很恶心" || !strings.Contains(e.Description, "满 5 个 🚫") {
+	if !strings.HasPrefix(e.Title, "【严肃禁言】") || e.Fields[2].Value != "6小时" || e.Fields[3].Value != "很恶心" || !strings.Contains(e.Description, "达到 5 个 🚫") {
 		t.Errorf("严肃禁言公告：%+v", e)
 	}
 	ex := expiredEmbed(v, 10, deleteOutcome{Tried: true, Deleted: true, Archived: true}, nil, day)
-	if !strings.Contains(ex.Description, "✅ 票数够了，已执行") || !strings.Contains(ex.Description, "**归档状态：** ✅ 已归档") {
+	if !strings.Contains(ex.Description, "✅ 已达到执行条件并执行") || !strings.Contains(ex.Description, "**归档状态：** ✅ 已归档") {
 		t.Errorf("结算：%s", ex.Description)
 	}
-	if msgStatusText(true, deleteOutcome{Tried: true}, "没权限") != "❌ 没删掉（没权限）" || msgStatusText(false, deleteOutcome{}, "") != "✅ 已删除" {
+	if msgStatusText(true, deleteOutcome{Tried: true}, "没权限") != "❌ 删除失败 (没权限)" || msgStatusText(false, deleteOutcome{}, "") != "✅ 消息已被删除" {
 		t.Error("消息处理状态")
 	}
 }

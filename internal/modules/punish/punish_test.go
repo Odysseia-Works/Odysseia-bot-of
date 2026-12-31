@@ -27,9 +27,9 @@ func TestFormatHistory(t *testing.T) {
 	}
 	h := FormatHistory("u", []*store.Punishment{
 		{ID: 5, Kind: "ban", CreatedAt: now.Add(-400 * 24 * time.Hour), Source: store.HistorySourcePrefix + "Odysseia-Main"},
-		{ID: 4, Kind: "timeout", ActorID: "m", CreatedAt: now.Add(-300 * 24 * time.Hour), Source: store.HistorySourcePrefix + "旧 bot"},
+		{ID: 4, Kind: "timeout", ActorID: "m", CreatedAt: now.Add(-300 * 24 * time.Hour), Source: store.HistorySourcePrefix + "『夕』"},
 	}, now)
-	for _, want := range []string{"〔Odysseia-Main〕", "〔旧 bot〕", "执行人不明", "执行人 <@m>"} {
+	for _, want := range []string{"〔Odysseia-Main〕", "〔『夕』〕", "执行人不明", "执行人 <@m>"} {
 		if !strings.Contains(h, want) {
 			t.Errorf("历史记录缺少 %q：\n%s", want, h)
 		}
@@ -57,21 +57,21 @@ func TestPublicEmbed(t *testing.T) {
 		color               int
 		mod                 func(*Announcement)
 	}{
-		{"timeout", "🔇 禁言通告", "时长,成员,管理员,原因,警告时长,处罚范围,批准人,处罚编号", 0xF39C12,
+		{"timeout", "🔇禁言处罚", "时长,成员,管理员,原因,警告时长,处罚范围,批准人,处罚编号", 0xF39C12,
 			func(n *Announcement) {
 				n.Duration, n.WarnDuration, n.Ref, n.ApproverID, n.PunishmentID, n.WarnID = time.Hour, 7*24*time.Hour, "#5", "a", 5, 6
 			}},
-		{"warn", "⚠️ 警告通告", "时长,成员,管理员,原因,处罚范围,处罚编号", 0xF39C12,
+		{"warn", "⚠️警告处罚", "时长,成员,管理员,原因,处罚范围,处罚编号", 0xF39C12,
 			func(n *Announcement) { n.Duration, n.PunishmentID = 7*24*time.Hour, 5 }},
-		{"ban", "⛔ 永久封禁通告", "成员,管理员,\u200b,原因,处罚范围,批准人", 0xED4245,
+		{"ban", "⛔ 永久封禁", "成员,管理员,\u200b,原因,处罚范围,批准人", 0xED4245,
 			func(n *Announcement) { n.ApproverID = "a" }},
-		{"ban_request", "⛔ 永久封禁通告", "成员,管理员,\u200b,原因,处罚范围", 0xED4245, nil},
-		{"kick", "👋 踢出通告", "成员,管理员,\u200b,原因,处罚范围", 0xF39C12,
+		{"ban_request", "⛔ 永久封禁", "成员,管理员,\u200b,原因,处罚范围", 0xED4245, nil},
+		{"kick", "👋踢出处罚", "成员,管理员,\u200b,原因,处罚范围", 0xF39C12,
 			func(n *Announcement) { n.Ref = "#3" }},
-		{"untimeout", "🔓 禁言已解除", "成员,管理员,\u200b,原因,处罚类型,原处罚ID,撤销范围", 0xD56CFF,
+		{"untimeout", "🔓解除禁言", "成员,管理员,\u200b,原因,处罚类型,原处罚ID,撤销范围", 0xD56CFF,
 			func(n *Announcement) { n.OrigKind, n.OrigID = "timeout", 4 }},
-		{"unban", "🔓 封禁已解除", "成员,管理员,\u200b,原因,处罚类型,原处罚ID,撤销范围", 0xD56CFF, nil},
-		{"revoke", "🔓 处罚已撤销", "成员,管理员,\u200b,原因,处罚类型,原处罚ID,撤销范围", 0xD56CFF,
+		{"unban", "🔓解除封禁", "成员,管理员,\u200b,原因,处罚类型,原处罚ID,撤销范围", 0xD56CFF, nil},
+		{"revoke", "🔓撤销处罚", "成员,管理员,\u200b,原因,处罚类型,原处罚ID,撤销范围", 0xD56CFF,
 			func(n *Announcement) { n.OrigKind, n.OrigID = "warn", 9 }},
 	}
 	for _, c := range cases {
@@ -155,12 +155,12 @@ func TestChannelNoticeSwitch(t *testing.T) {
 
 func TestDMText(t *testing.T) {
 	s := DMText("timeout", "类脑", "刷屏", time.Hour, 7*24*time.Hour, 5, 6)
-	for _, w := range []string{"🔇 你被禁言了", "由于 **刷屏**，你在 **类脑** 被禁言 1 小时，同时警告 7 天。", "处罚编号：5（附加警告 6）", "申诉"} {
+	for _, w := range []string{"🔇 禁言处罚", "您在 **类脑** 因 **刷屏** 被禁言 1 小时，并被警告 7 天。", "处罚编号：5（附加警告 6）", "申诉"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("缺少 %q：%s", w, s)
 		}
 	}
-	if s := DMText("ban", "类脑", "", 0, 0, 0, 0); !strings.Contains(s, "由于 **未说明**，你已被 **类脑** 永久封禁。") || !strings.Contains(s, "联系管理组") {
+	if s := DMText("ban", "类脑", "", 0, 0, 0, 0); !strings.Contains(s, "您因 **未说明** 被 **类脑** 永久封禁。") || !strings.Contains(s, "联系管理组") {
 		t.Error(s)
 	}
 	if DMText("revoke", "类脑", "", 0, 0, 1, 0) != "" {

@@ -6,7 +6,6 @@ package roles
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -55,24 +54,24 @@ func remainText(d time.Duration) string {
 
 // 给申请人看的几句话。label 是身份组的显示名。
 func msgNotEligible(label string, why []string) string {
-	return fmt.Sprintf("❌ **%s**：现在还不能申请，因为：%s", label, strings.Join(why, "； "))
+	return fmt.Sprintf("❌ **%s**: 申请失败，原因：%s", label, strings.Join(why, "； "))
 }
 
 func msgFull(label string, holders, max, pending int) string {
-	return fmt.Sprintf("❌ **%s**：人满了（现任 %d/%d，待审核 %d），等有空位再来吧。", label, holders, max, pending)
+	return fmt.Sprintf("❌ **%s**: 当前已满员（现任 %d/%d，待审核 %d），暂无空缺，无法申请。", label, holders, max, pending)
 }
 
 func msgCooldown(label string, remain time.Duration) string {
-	return fmt.Sprintf("❌ **%s**：你上次的申请没通过审核，现在在冷却期，还有 %s 结束。", label, remainText(remain))
+	return fmt.Sprintf("❌ **%s**: 您的身份组申请未通过人工审核，已进入冷却期，还有 %s 结束。", label, remainText(remain))
 }
 
-const applyResultHead = "**申请结果：**\n\n"
+const applyResultHead = "**身份组申请结果:**\n\n"
 
 // ---- 私信模板 ----
 
 const (
-	defaultDMApproved = "🎉 好消息！你申请的 **{roleLabel}** 身份组审核通过了。"
-	defaultDMRejected = "抱歉，你申请的 **{roleLabel}** 身份组这次没有通过社区审核。"
+	defaultDMApproved = "🎉 恭喜！您申请的身份组 **{roleLabel}** 已通过社区审核。"
+	defaultDMRejected = "很遗憾，您申请的身份组 **{roleLabel}** 未能通过社区审核。"
 )
 
 // cooldownDays 冷却期折成天数（不足一天按一天算），没有冷却返回 0。
@@ -89,9 +88,9 @@ func cooldownNotice(d time.Duration) string {
 	}
 	// 冷却一般按天配，提示也按天写；不足一天的（开发服测试用）照实写时长
 	if d%(24*time.Hour) != 0 {
-		return fmt.Sprintf("提醒：接下来 **%s** 是冷却期，这段时间不能再申请这个身份组。", config.HumanDuration(d))
+		return fmt.Sprintf("提示：您已进入 **%s** 冷却期，期间无法再次申请此身份组。", config.HumanDuration(d))
 	}
-	return fmt.Sprintf("提醒：接下来 **%d** 天是冷却期，这段时间不能再申请这个身份组。", cooldownDays(d))
+	return fmt.Sprintf("提示：您已进入 **%d** 天冷却期，期间无法再次申请此身份组。", cooldownDays(d))
 }
 
 // renderDM 把模板里的 {roleLabel} {roleName} {applicantMention} {cooldownDays} {cooldownNotice} 换掉。
@@ -133,7 +132,7 @@ func dmRejectedText(rule *config.RoleApply, label, name, userID string, reasons 
 	}
 	s := renderDM(tmpl, rule, label, name, userID)
 	if len(reasons) > 0 {
-		s += "\n\n审核时大家留下的反对理由（匿名）：\n" + truncate(bullets(reasons), 1500)
+		s += "\n\n以下是审核时提交的匿名拒绝理由：\n" + truncate(bullets(reasons), 1500)
 	}
 	if rule != nil && rule.Cooldown > 0 && !strings.Contains(tmpl, "{cooldownDays}") && !strings.Contains(tmpl, "{cooldownNotice}") {
 		s += "\n\n" + cooldownNotice(rule.Cooldown.D())
@@ -162,38 +161,4 @@ func capacity(ctx context.Context, rt *core.Runtime, guildID, roleID string) (ho
 		rt.Log.Warn("查待审核数失败", "role", roleID, "err", err)
 	}
 	return holders, pending
-}
-
-// reconcileGrants 核对有名额上限的组：现任记录里的人如果已经不在服务器、或者身份组已经被别的途径摘掉，
-// 就结束这条记录，把名额放出来。一个组最多查「上限」那么多人。
-func reconcileGrants(ctx context.Context, rt *core.Runtime) {
-	g := rt.Cfg.PrimaryGuild()
-	if g == nil {
-		return
-	}
-	for roleID, rule := range rulesOf(rt) {
-		if rule.MaxMembers <= 0 {
-			continue
-		}
-		list, err := rt.Store.ActiveGrants(ctx, g.ID, roleID)
-		if err != nil {
-			rt.Log.Warn("查发放记录失败", "role", roleID, "err", err)
-			continue
-		}
-		for _, gr := range list {
-			if ctx.Err() != nil {
-				return
-			}
-			m, err := rt.Member(ctx, gr.GuildID, gr.UserID)
-			if err != nil {
-				continue // 查不到就下次再说，不能因为接口出错把名额放掉
-			}
-			if m != nil && slices.Contains(m.Roles, roleID) {
-				continue
-			}
-			if ok, _ := rt.Store.EndGrant(ctx, gr.GuildID, gr.UserID, roleID, "sync_missing_role"); ok {
-				_ = rt.Store.Log(ctx, "", "", "grant_sync_missing_role", map[string]string{"guild_id": gr.GuildID, "user_id": gr.UserID, "role_id": roleID})
-			}
-		}
-	}
 }

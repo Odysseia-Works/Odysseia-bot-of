@@ -21,16 +21,16 @@ func ts(t time.Time) string { return fmt.Sprintf("<t:%d:R>", t.Unix()) }
 
 // 申请时给成员看的话
 const (
-	msgOverload     = "🚦 现在申请的人有点多，正在排队，过 15~30 秒再点一次吧。"
-	msgBusy         = "⏳ 你的申请还在处理，不用重复点。"
-	msgNoConfig     = "❌ 受控邀请的配置有问题，请告诉管理员"
-	msgDisabled     = "❌ 受控邀请现在关着"
-	msgBlacklisted  = "🚫 你不能再申请邀请码了"
-	msgAlreadyInSub = "❌ 你已经在分服里了，不用再申请"
+	msgOverload     = "🚦 当前申请人数过多，系统正在排队处理，请稍后 15~30 秒再试。"
+	msgBusy         = "⏳ 你的申请正在处理中，请勿重复点击按钮。"
+	msgNoConfig     = "❌ 系统配置异常，请联系管理员"
+	msgDisabled     = "❌ 受控邀请功能当前已禁用"
+	msgBlacklisted  = "🚫 你已被禁止申请邀请码"
+	msgAlreadyInSub = "❌ 你已经在分服中，无需申请邀请码"
 )
 
 func msgCooldown(next time.Time) string {
-	return "⏳ 还在冷却，" + ts(next) + "再来吧"
+	return "⏳ 冷却中，请等待至 " + ts(next) + " 后再试"
 }
 
 func msgNotEligible(roles []string) string {
@@ -38,26 +38,26 @@ func msgNotEligible(roles []string) string {
 	for i, r := range roles {
 		ms[i] = "<@&" + r + ">"
 	}
-	return "❌ 你暂时不能申请，需要有下面任一身份组：\n" + strings.Join(ms, ", ")
+	return "❌ 你没有申请资格，需要以下身份组之一：\n" + strings.Join(ms, ", ")
 }
 
 func msgExisting(r *request) string {
-	return fmt.Sprintf("❌ 你手上还有一个能用的邀请码：\n🔗 %s\n⏱️ 失效时间：%s", r.URL, ts(r.ExpiresAt))
+	return fmt.Sprintf("❌ 你已有一个未过期的邀请码：\n🔗 %s\n⏱️ 过期时间: %s", r.URL, ts(r.ExpiresAt))
 }
 
-func msgCreateFailed(why string) string { return "❌ 邀请码没生成出来：" + why }
+func msgCreateFailed(why string) string { return "❌ 创建邀请码失败: " + why }
 
 // createdEmbed 邀请码生成成功。
 func createdEmbed(subName, url string, expires time.Time) *discordgo.MessageEmbed {
 	return &discordgo.MessageEmbed{
-		Title: "🔗 你的邀请码",
+		Title: "🔗 邀请码已生成",
 		Description: strings.Join([]string{
-			"**分服**：" + subName,
-			"**链接**：" + url,
-			"**失效时间**：" + ts(expires),
+			"**目标分服**: " + subName,
+			"**邀请链接**: " + url,
+			"**过期时间**: " + ts(expires),
 			"",
-			"> ⚠️ 这个邀请码只给你自己用，别发给别人。",
-			"> 发给别人的话，你以后就再也领不到邀请码了。",
+			"> ⚠️ 此邀请码仅限本人使用，请勿分享给他人。",
+			"> 分享邀请码将导致您被永久禁止再次获取邀请码。",
 		}, "\n"),
 		Color:     colorGreen,
 		Timestamp: time.Now().Format(time.RFC3339),
@@ -77,30 +77,30 @@ const requestPrefix = "ci_request:"
 // entryMessage 入口消息（只列开着的分服）。
 func entryMessage(subs []entrySub) ([]*discordgo.MessageEmbed, []discordgo.MessageComponent) {
 	if len(subs) == 0 {
-		return []*discordgo.MessageEmbed{{Title: "🔒 分服受控邀请", Description: "现在没有开放的分服入口。", Color: colorRed}},
+		return []*discordgo.MessageEmbed{{Title: "🔒 分服受控邀请", Description: "当前没有可用的分服入口。", Color: colorRed}},
 			[]discordgo.MessageComponent{}
 	}
 	minutes := int(subs[0].MaxAge.Round(time.Minute) / time.Minute)
 	embed := &discordgo.MessageEmbed{
 		Title: "🔑 分服受控邀请",
 		Description: strings.Join([]string{
-			"想去分服的话，点下面的按钮，领一个只给你用、只能用一次的邀请码。",
+			"点击下方按钮即可申请一次性专属邀请码，用于加入分服务器。",
 			"",
-			fmt.Sprintf("⏱️ **邀请码 %d 分钟内有效**，过时自动作废。", minutes),
+			fmt.Sprintf("⏱️ **邀请码有效期为 %d 分钟**，过期后将自动失效。", minutes),
 			"",
-			"> ⚠️ **请注意**",
-			"> • 邀请码只给你自己用，**发给别人的话，你以后就再也领不到了**",
-			"> • **用别人领的邀请码进分服，会被踢出，严重的会封禁**",
+			"> ⚠️ **重要提醒**",
+			"> • 邀请码仅限本人使用，**将邀请码分享给他人将导致您被永久禁止再次获取邀请码**",
+			"> • **使用非本人申请的邀请码进入分服将被踢出甚至封禁**",
 		}, "\n"),
 		Color:     colorBlue,
-		Footer:    &discordgo.MessageEmbedFooter{Text: "分服受控邀请"},
+		Footer:    &discordgo.MessageEmbedFooter{Text: "受控邀请系统"},
 		Timestamp: time.Now().Format(time.RFC3339),
 	}
 	row := discordgo.ActionsRow{}
 	for _, s := range subs {
 		label := s.Name
 		if len(subs) == 1 {
-			label = "领取邀请码 · " + s.Name
+			label = "申请邀请码 - " + s.Name
 		}
 		row.Components = append(row.Components, discordgo.Button{
 			Label: truncate(label, 80), Style: discordgo.PrimaryButton, CustomID: requestPrefix + s.GuildID,
@@ -145,7 +145,7 @@ func logEmbed(msg, mainID, subID string) *discordgo.MessageEmbed {
 	}
 	detail := strings.TrimSpace(strings.Join(lines[1:], "\n"))
 	if detail == "" {
-		detail = "（没有更多内容）"
+		detail = "（无详细内容）"
 	}
 	return &discordgo.MessageEmbed{
 		Title: title, Description: detail, Color: logColor(msg),

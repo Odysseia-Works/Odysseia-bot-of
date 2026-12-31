@@ -24,10 +24,10 @@ func TestParseTimeInput(t *testing.T) {
 			t.Errorf("%q → %v %v，应为 %s", in, got, err, want)
 		}
 	}
-	if _, err := parseTimeInput("2026/11/20", now); err == nil || !isTimeError(err) || !strings.Contains(err.Error(), "看不懂时间「2026/11/20」") {
-		t.Errorf("格式不对应该说看不懂、并给出写法：%v", err)
+	if _, err := parseTimeInput("2026/11/20", now); err == nil || !isTimeError(err) || !strings.Contains(err.Error(), "不支持的时间格式: 2026/11/20") {
+		t.Errorf("格式不对应该报 TPB 的原话：%v", err)
 	}
-	if _, err := parseTimeInput("2026-13-40", now); err == nil || !strings.Contains(err.Error(), "没有这个日期或时间") {
+	if _, err := parseTimeInput("2026-13-40", now); err == nil || !strings.Contains(err.Error(), "无效的时间") {
 		t.Errorf("无效日期：%v", err)
 	}
 }
@@ -42,11 +42,11 @@ func TestResolveRange(t *testing.T) {
 		t.Fatalf("%+v %v", r, err)
 	}
 	for _, c := range []struct{ s, e, want string }{
-		{"2026-11-21", "2026-11-20", "开始时间要比结束时间早"},
-		{"2026-09-01", "2026-11-20", "一次最多总结 30 天的消息"},
-		{"2026-11-24 10:00", "2026-11-24 16:00", "结束时间不能晚于现在"},
+		{"2026-11-21", "2026-11-20", "开始时间必须早于结束时间"},
+		{"2026-09-01", "2026-11-20", "时间范围不能超过 30 天"},
+		{"2026-11-24 10:00", "2026-11-24 16:00", "结束时间不能是未来时间"},
 		// 开始和结束在同一天、只差一小时也要能认出顺序反了
-		{"2026-10-07 18:36", "2026-10-07 17:36", "开始时间要比结束时间早"},
+		{"2026-10-07 18:36", "2026-10-07 17:36", "开始时间必须早于结束时间"},
 	} {
 		if _, err := resolveRange(c.s, c.e, now, 30, 30); err == nil || err.Error() != c.want || !isTimeError(err) {
 			t.Errorf("%s～%s：%v，应为 %s", c.s, c.e, err, c.want)
@@ -159,15 +159,15 @@ func TestStatsAndOutputs(t *testing.T) {
 	if len(st) != 2 || st[0] != (userCount{"乙", 2}) || st[1] != (userCount{"甲", 1}) {
 		t.Fatalf("%+v", st)
 	}
-	if fallbackOverview(msgs) != "这段时间里频道共有 3 条消息，2 人发言。（AI 总结没有生成出来，这里只有统计。）" {
+	if fallbackOverview(msgs) != "本频道在指定时间段内共有 3 条消息，由 2 位用户参与讨论。" {
 		t.Fatal(fallbackOverview(msgs))
 	}
 	info := channelInfo{ID: "9", Name: "a/b:c", Start: t0, End: t0.Add(time.Hour)}
-	if got := plainTextSummary("正文", info, 3, 2); got != "📋 **a/b:c 的总结**\n⏰ 2026/11/20 08:00 至 2026/11/20 09:00\n📊 3 条消息，2 人发言\n\n正文" {
+	if got := plainTextSummary("正文", info, 3, 2); got != "📋 **a/b:c 频道总结**\n⏰ 时间范围: 2026/11/20 08:00 至 2026/11/20 09:00\n📊 消息数量: 3 条\n👥 参与用户: 2 人\n\n正文" {
 		t.Fatal(got)
 	}
 	name, body := summaryTextFile("正文", info, msgs, t0)
-	if name != "a_b_c_总结_2026-11-20 08-00-00.txt" || !strings.Contains(body, "每人发言条数：\n乙：2 条\n甲：1 条") {
+	if name != "a_b_c_总结_2026-11-20 08-00-00.txt" || !strings.Contains(body, "参与用户统计:\n乙: 2 条消息\n甲: 1 条消息") {
 		t.Fatalf("%s\n%s", name, body)
 	}
 	jname, jbody := messagesJSON(info, msgs, t0)
@@ -183,13 +183,13 @@ func TestStatsAndOutputs(t *testing.T) {
 	}
 	for _, k := range []string{"message_id", "author", "content", "timestamp", "has_attachments", "attachment_count", "reply_to"} {
 		if _, ok := got.Messages[0][k]; !ok {
-			t.Errorf("JSON 少了 %s（导出文件的字段不能变）", k)
+			t.Errorf("JSON 少了 %s（要和 TPB 的字段一样）", k)
 		}
 	}
 	if sanitizeFileName(" ..\x01  ", "未命名频道", 80) != "未命名频道" || sanitizeFileName("a  b.", "x", 80) != "a b" {
 		t.Fatal("文件名清洗不对")
 	}
-	if !strings.Contains(privateErrorMessage("boom"), "基础总结") {
+	if !strings.Contains(privateErrorMessage("boom"), "已回退为基础总结") {
 		t.Fatal(privateErrorMessage("boom"))
 	}
 }

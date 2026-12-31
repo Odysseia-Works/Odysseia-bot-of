@@ -58,7 +58,7 @@ func toMessage(d *discordgo.Message) message {
 	}
 	m.Content = d.Content
 	if m.Content == "" {
-		m.Content = "[没有文字]"
+		m.Content = "[无文本内容]"
 	}
 	m.Timestamp = d.Timestamp
 	m.AttachmentCount = len(d.Attachments)
@@ -93,7 +93,7 @@ func collect(ctx context.Context, fetch pageFetcher, channelID string, start, en
 	for !c.done {
 		page, err := fetch(ctx, channelID, c.pageSize(), c.before)
 		if err != nil {
-			return nil, fmt.Errorf("拉消息失败：%s", core.ExplainError(err))
+			return nil, fmt.Errorf("收集消息时出错: %s", core.ExplainError(err))
 		}
 		c.add(page)
 	}
@@ -115,11 +115,11 @@ func (m *Module) run(ctx context.Context, rt *core.Runtime, i *discordgo.Interac
 	cfg := rt.Cfg.Summary
 	ch, err := rt.Channel(ctx, i.ChannelID)
 	if err != nil || ch == nil {
-		edit(rt, i, "❌ 读不到这个频道的信息。", nil, nil)
+		edit(rt, i, "❌ 无法获取频道信息，请确保在正确的频道中使用此命令。", nil, nil)
 		return
 	}
 	if !textChannel(ch.Type) {
-		edit(rt, i, "❌ 只能在文字频道或帖子里用。", nil, nil)
+		edit(rt, i, "❌ 此命令只能在文字频道或线程中使用。", nil, nil)
 		return
 	}
 	now := m.now()
@@ -129,7 +129,7 @@ func (m *Module) run(ctx context.Context, rt *core.Runtime, i *discordgo.Interac
 		return
 	}
 	if _, busy := m.busy.LoadOrStore(ch.ID, true); busy {
-		edit(rt, i, "❌ 这个频道已经有一份总结在生成了，等它好了再来。", nil, nil)
+		edit(rt, i, "❌ 这个频道正在生成总结，请等它完成后再试。", nil, nil)
 		return
 	}
 	defer m.busy.Delete(ch.ID)
@@ -138,7 +138,7 @@ func (m *Module) run(ctx context.Context, rt *core.Runtime, i *discordgo.Interac
 	case runSlots <- struct{}{}:
 		defer func() { <-runSlots }()
 	default:
-		edit(rt, i, "❌ 现在同时在生成的总结太多了，过几分钟再来。", nil, nil)
+		edit(rt, i, "❌ 现在同时在生成的总结太多了，请等几分钟再试。", nil, nil)
 		return
 	}
 
@@ -174,28 +174,28 @@ func (m *Module) run(ctx context.Context, rt *core.Runtime, i *discordgo.Interac
 		}
 	}
 
-	collecting := "⏳ 正在拉消息…"
+	collecting := "⏳ 开始收集消息..."
 	if tr.UsedDefault {
 		if p.FromPreset {
-			collecting += fmt.Sprintf("\n> 📌 预设里时间没填全，没填的按默认算：总结最近 %d 天的消息，最多 %d 条。", cfg.DefaultDaysOr(), cfg.MaxMessagesOr())
+			collecting += fmt.Sprintf("\n> 📌 预设未设置完整时间参数，已自动拉取本频道近 %d 天内的消息（上限 %d 条）进行总结。", cfg.DefaultDaysOr(), cfg.MaxMessagesOr())
 		} else {
-			collecting += fmt.Sprintf("\n> 📌 时间没填全，没填的按默认算：总结最近 %d 天的消息，最多 %d 条。", cfg.DefaultDaysOr(), cfg.MaxMessagesOr())
+			collecting += fmt.Sprintf("\n> 📌 未检测到时间参数，已自动拉取本频道近 %d 天内的消息（上限 %d 条）进行总结。", cfg.DefaultDaysOr(), cfg.MaxMessagesOr())
 		}
 	}
 	edit(rt, i, collecting, nil, nil)
 
 	msgs, err := collect(ctx, discordFetcher(rt.S), ch.ID, tr.Start, tr.End, cfg.MaxMessagesOr())
 	if err != nil {
-		edit(rt, i, "❌ 总结没做成。\n\n原因：\n```"+truncRunes(err.Error(), 1500)+"```", nil, nil)
+		edit(rt, i, "❌ 执行总结时发生错误，请稍后重试。\n\n详细信息：\n```"+truncRunes(err.Error(), 1500)+"```", nil, nil)
 		finish(false, err.Error())
 		return
 	}
 	if len(msgs) == 0 {
-		edit(rt, i, "❌ 这段时间里一条消息也没有。", nil, nil)
+		edit(rt, i, "❌ 在指定时间范围内没有找到任何消息。", nil, nil)
 		finish(false, "时间范围内没有消息")
 		return
 	}
-	edit(rt, i, fmt.Sprintf("📊 拉到 %d 条消息，AI 正在写总结…", len(msgs)), nil, nil)
+	edit(rt, i, fmt.Sprintf("📊 收集到 %d 条消息，正在生成AI总结...", len(msgs)), nil, nil)
 
 	name := ch.Name
 	if name == "" {
@@ -212,23 +212,23 @@ func (m *Module) run(ctx context.Context, rt *core.Runtime, i *discordgo.Interac
 		followup(rt, i, msg)
 	}
 
-	edit(rt, i, "📝 快好了，正在整理文件…", nil, nil)
+	edit(rt, i, "📝 正在生成文件和总结...", nil, nil)
 	participants := len(stats(msgs))
 	jsonName, jsonBody := messagesJSON(info, msgs, m.now())
 	done := &discordgo.MessageEmbed{
 		Color: 0x00ff00,
-		Title: "✅ 总结好了",
+		Title: "✅ 频道内容总结完成",
 		Fields: []*discordgo.MessageEmbedField{
 			{Name: "频道", Value: truncField(name), Inline: true},
-			{Name: "消息", Value: fmt.Sprint(len(msgs)) + " 条", Inline: true},
-			{Name: "发言人数", Value: fmt.Sprint(participants), Inline: true},
-			{Name: "时间", Value: tr.StartStr + " 至 " + tr.EndStr},
-			{Name: "JSON 大小", Value: fmt.Sprintf("%d KB", int(math.Round(float64(len(jsonBody))/1024))), Inline: true},
+			{Name: "消息数量", Value: fmt.Sprint(len(msgs)), Inline: true},
+			{Name: "参与用户", Value: fmt.Sprint(participants), Inline: true},
+			{Name: "时间范围", Value: tr.StartStr + " 至 " + tr.EndStr},
+			{Name: "文件大小", Value: fmt.Sprintf("%d KB", int(math.Round(float64(len(jsonBody))/1024))), Inline: true},
 		},
-		Description: "📁 原始消息在附件的 JSON 里，只有你看得到\n🤖 总结会公开发在频道里",
+		Description: "📁 消息数据已导出到JSON文件\n🤖 AI总结将以公开消息发送",
 		Timestamp:   m.now().Format(time.RFC3339),
 	}
-	edit(rt, i, "好了，总结马上发到频道里。", []*discordgo.MessageEmbed{done}, nil,
+	edit(rt, i, "处理完成！AI总结即将以公开消息发送...", []*discordgo.MessageEmbed{done}, nil,
 		&discordgo.File{Name: jsonName, ContentType: "application/json", Reader: bytes.NewReader(jsonBody)})
 
 	if err := m.post(rt, i, ch.ID, info, tr, overview, msgs); err != nil {
@@ -270,7 +270,7 @@ func (m *Module) post(rt *core.Runtime, i *discordgo.InteractionCreate, channelI
 		_, err := rt.S.ChannelMessageSendComplex(channelID, ms)
 		return err
 	}
-	head := fmt.Sprintf("📋 **频道总结**（%s 发起）\n⏰ %s 至 %s", displayName(i.Member.User), tr.StartStr, tr.EndStr)
+	head := fmt.Sprintf("📋 **频道内容总结** (由 %s 发起)\n⏰ 时间范围: %s 至 %s", displayName(i.Member.User), tr.StartStr, tr.EndStr)
 	if err := send(&discordgo.MessageSend{Content: head}); err != nil {
 		return err
 	}
@@ -284,7 +284,7 @@ func (m *Module) post(rt *core.Runtime, i *discordgo.InteractionCreate, channelI
 		ms := &discordgo.MessageSend{Content: part}
 		if k == len(parts)-1 && (len(parts) > 1 || cut) {
 			fname, body := summaryTextFile(overview, info, msgs, m.now())
-			ms.Content = part + "\n\n📄 **完整总结见附件**"
+			ms.Content = part + "\n\n📄 **完整总结已保存为文件**"
 			ms.Files = []*discordgo.File{{Name: fname, ContentType: "text/plain; charset=utf-8", Reader: strings.NewReader(body)}}
 		}
 		if err := send(ms); err != nil {

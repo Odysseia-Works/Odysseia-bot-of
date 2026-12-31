@@ -621,9 +621,13 @@ func applySection(sec string, rule *config.RoleApply, v map[string]string, alias
 	case "time":
 		r.ExpireAfter = dur("expire_after", "到期时间")
 		ask := dur("ask_every", "问留任间隔")
+		old := r.Term
 		r.Term = nil
 		if ask > 0 {
 			r.Term = &config.ApplyTerm{AskEvery: ask}
+			if old != nil {
+				r.Term.HandledBy = old.HandledBy // 只在配置文件里改，这里原样留着
+			}
 		}
 	case "work":
 		n := num("reactions", "反应数")
@@ -746,6 +750,9 @@ func ruleFields(r *config.RoleApply) [][2]string {
 	term := "无"
 	if t := r.Term; t != nil {
 		term = fmt.Sprintf("每 %s 问留任", durOrNone(t.AskEvery))
+		if t.HandledBy != "" {
+			term = "留任由" + t.HandledBy + "询问（本 bot 不问）"
+		}
 	}
 	work := "无"
 	if c := r.Creator; c != nil {

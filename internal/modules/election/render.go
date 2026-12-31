@@ -78,24 +78,24 @@ func entryMessage(r *Round, nominees int, closedLabel string) (*discordgo.Messag
 	}
 	way := strings.Join(votes, " + ")
 	if way == "" {
-		way = "（还没定）"
+		way = "（待定）"
 	}
 	e := &discordgo.MessageEmbed{
-		Title: "🗳️ 管理组招募：" + r.Title,
+		Title: "🗳️ 管理组募选：" + r.Title,
 		Color: colorEntry,
 		Description: strings.Join([]string{
-			fmt.Sprintf("**名额**：%d 个", r.VacancyCount),
+			fmt.Sprintf("**空位数**：%d（可选/录取名额）", r.VacancyCount),
 			"**投票方式**：" + way,
 			fmt.Sprintf("**自荐截止**：%s（%s）", ts(r.NominateDeadline, "f"), ts(r.NominateDeadline, "R")),
-			fmt.Sprintf("**公示**：%s ～ %s（这段时间管理组会审核候选人）", ts(r.NominateDeadline, "f"), ts(r.PublicityDeadline, "f")),
-			fmt.Sprintf("**投票**：%s ～ %s", ts(r.PublicityDeadline, "f"), ts(r.VoteDeadline, "f")),
+			fmt.Sprintf("**公示期**：%s 至 %s（管理组审核阶段）", ts(r.NominateDeadline, "f"), ts(r.PublicityDeadline, "f")),
+			fmt.Sprintf("**投票时间**：%s 至 %s", ts(r.PublicityDeadline, "f"), ts(r.VoteDeadline, "f")),
 			"",
-			"在候选池里的话，点下面的按钮报名，写几句你的自荐宣言。报名截止后先公示，再开始投票。",
+			"候选池成员点击下方按钮自荐并填写自荐宣言；自荐截止后进入公示期，再开启投票。",
 		}, "\n"),
-		Fields: []*discordgo.MessageEmbedField{{Name: "已报名", Value: itoa(nominees), Inline: true}},
+		Fields: []*discordgo.MessageEmbedField{{Name: "当前自荐人数", Value: itoa(nominees), Inline: true}},
 		Footer: &discordgo.MessageEmbedFooter{Text: fmt.Sprintf("募选 #%d", r.ID)},
 	}
-	btn := discordgo.Button{CustomID: nominateID(r.ID), Label: "🙋 报名自荐", Style: discordgo.PrimaryButton}
+	btn := discordgo.Button{CustomID: nominateID(r.ID), Label: "🙋 我要自荐", Style: discordgo.PrimaryButton}
 	if closedLabel != "" {
 		btn.Label, btn.Style, btn.Disabled = closedLabel, discordgo.SecondaryButton, true
 	}
@@ -103,7 +103,7 @@ func entryMessage(r *Round, nominees int, closedLabel string) (*discordgo.Messag
 }
 
 func cancelledEntry(r *Round) *discordgo.MessageEmbed {
-	return &discordgo.MessageEmbed{Title: fmt.Sprintf("🗳️ 募选 #%d：%s", r.ID, r.Title), Color: colorCancelled, Description: "❌ 这场募选取消了。"}
+	return &discordgo.MessageEmbed{Title: fmt.Sprintf("🗳️ 募选 #%d：%s", r.ID, r.Title), Color: colorCancelled, Description: "❌ 本场募选已取消。"}
 }
 
 // ---- 投票面板 ----
@@ -136,15 +136,15 @@ func candidateLines(cands []Nomination, names map[string]string) []string {
 // votePanel 投票面板（大众投票频道 / 管理子区）。
 func votePanel(r *Round, kind string, cands []Nomination, names map[string]string) (*discordgo.MessageEmbed, []discordgo.MessageComponent) {
 	lines := []string{
-		fmt.Sprintf("**名额**：%d 个（每人最多选 %d 位）", r.VacancyCount, r.VacancyCount),
+		fmt.Sprintf("**空位数**：%d（每人最多可选 %d 名）", r.VacancyCount, r.VacancyCount),
 		fmt.Sprintf("**投票截止**：%s（%s）", ts(r.VoteDeadline, "f"), ts(r.VoteDeadline, "R")),
 	}
 	if r.EnablePublic && r.EnableAdmin && kind == KindPublic {
 		p, a := jointSplit(r)
-		lines = append(lines, fmt.Sprintf("🤝 **这轮是联合投票**：总分 = 大众得票率 × %d%% + 管理内部得票率 × %d%%。", p, a))
+		lines = append(lines, fmt.Sprintf("🤝 **本轮为联合投票**：最终得分 = 大众得票率 × %d%% + 管理内部得票率 × %d%%。", p, a))
 	}
-	lines = append(lines, "", "⚠️ 这次是**实名投票**，结束后会公开谁投了谁。",
-		"点下面的「投票 / 改票」来投。每人一票，截止前可以随时改。", "", "**候选人：**")
+	lines = append(lines, "", "⚠️ 本次为**实名投票**，投票情况将在结束后公示。",
+		"点击下方「投票 / 改票」进行投票。可重复点击修改，一人一票。", "", "**候选人：**")
 	lines = append(lines, candidateLines(cands, names)...)
 	color := colorPublic
 	if kind == KindAdmin {
@@ -171,15 +171,15 @@ func publicityEmbed(r *Round, cands []Nomination, names map[string]string) *disc
 		}
 	}
 	lines := []string{
-		fmt.Sprintf("**名额**：%d｜**有效候选**：%d 人", r.VacancyCount, len(active)),
-		fmt.Sprintf("**开始投票**：%s（%s）", ts(r.PublicityDeadline, "f"), ts(r.PublicityDeadline, "R")),
+		fmt.Sprintf("**空位数**：%d｜**有效候选**：%d 人", r.VacancyCount, len(active)),
+		fmt.Sprintf("**投票开始**：%s（%s）", ts(r.PublicityDeadline, "f"), ts(r.PublicityDeadline, "R")),
 		"",
-		"这是本场的候选人名单，公示中。管理员觉得谁不适合参选，可以用 `/募选管理 打回`。",
+		"以下为本场候选人名单，正在公示。管理员如认为某人不宜参选，可用 `/募选管理 打回` 处理。",
 		"",
 		"**候选人：**",
 	}
 	if len(active) == 0 {
-		lines = append(lines, "（还没有有效候选人）")
+		lines = append(lines, "（暂无有效候选人）")
 	}
 	for i, c := range active {
 		l := fmt.Sprintf("**%d.** %s", i+1, nameTag(names, c.UserID))
@@ -189,9 +189,9 @@ func publicityEmbed(r *Round, cands []Nomination, names map[string]string) *disc
 		lines = append(lines, l)
 	}
 	if len(rejected) > 0 {
-		lines = append(lines, "", "**已打回（不进投票）：**")
+		lines = append(lines, "", "**已打回（不参与投票）：**")
 		for _, c := range rejected {
-			why := "管理组打回了"
+			why := "已被管理组打回"
 			if c.RejectReason != "" {
 				why = "因「" + c.RejectReason + "」被管理组打回"
 			}
@@ -246,22 +246,22 @@ func resultEmbed(r *Round, results []Result, names map[string]string, pending bo
 	}
 	win := strings.Join(winners, "、")
 	if win == "" {
-		win = "（没有）"
+		win = "（无）"
 	}
-	lines := []string{fmt.Sprintf("**名额**：%d｜**权重**：%s", r.VacancyCount, w), "**当选**：" + win}
+	lines := []string{fmt.Sprintf("**空位数**：%d｜**加权**：%s", r.VacancyCount, w), "**当选**：" + win}
 	if len(tied) > 0 {
 		lines = append(lines, "")
 		if noVotesAtAll(results) {
-			lines = append(lines, "🤝 **这场没人投票**：大家都是 0 票，排不出名次。请管理员手动决定，或者作废这场。")
+			lines = append(lines, "🤝 **本场无人投票**：所有候选人得票均为 0，排不出名次，需管理员人工决定或作废本场。")
 		} else {
 			tn := make([]string, len(tied))
 			for i, x := range tied {
 				tn[i] = nameTag(names, x.UserID)
 			}
-			lines = append(lines, fmt.Sprintf("🤝 **平票待裁定**：%s 分数一样，要分剩下的 **%d** 个名额。请管理员来定，定之前先不算当选。", strings.Join(tn, "、"), seats))
+			lines = append(lines, fmt.Sprintf("🤝 **平票待裁定**：%s 得分完全相同，争夺剩余 **%d** 个名额，需管理员人工决定，暂未计入当选。", strings.Join(tn, "、"), seats))
 		}
 	}
-	lines = append(lines, "", "**全部排名：**")
+	lines = append(lines, "", "**完整排名：**")
 	for _, x := range results {
 		icon := "▫️"
 		switch {
@@ -270,11 +270,11 @@ func resultEmbed(r *Round, results []Result, names map[string]string, pending bo
 		case x.Elected:
 			icon = "🏆"
 		}
-		lines = append(lines, fmt.Sprintf("%s #%d %s — 总分 **%s** %s", icon, x.Rank, nameTag(names, x.UserID), pct(x.FinalScore, 1), shareText(r, x)))
+		lines = append(lines, fmt.Sprintf("%s #%d %s — 综合 **%s** %s", icon, x.Rank, nameTag(names, x.UserID), pct(x.FinalScore, 1), shareText(r, x)))
 	}
 	title, color := "📢 募选结果："+r.Title, colorResult
 	if pending {
-		title, color = "🕵️ 募选结果（待确认）："+r.Title, colorPending
+		title, color = "🕵️ 待确认 募选结果："+r.Title, colorPending
 	}
 	if len(tied) > 0 {
 		color = colorTie
@@ -318,7 +318,7 @@ func detailEmbed(r *Round, x Result, names map[string]string, pv, av []string) (
 		pubLimit, admLimit = detailPublicCap, detailAdminCap
 	}
 	incomplete := len(pv) > pubLimit || len(av) > admLimit
-	body := []string{fmt.Sprintf("%s　·　总分 **%s**　·　大众 %d 票 / 管理 %d 票", nameTag(names, x.UserID), pct(x.FinalScore, 1), len(pv), len(av)), ""}
+	body := []string{fmt.Sprintf("%s　·　综合 **%s**　·　大众 %d / 管理 %d", nameTag(names, x.UserID), pct(x.FinalScore, 1), len(pv), len(av)), ""}
 	if r.EnablePublic {
 		body = append(body, fmt.Sprintf("**🟢 大众投票者（%d）**", len(pv)), listSection(names, pv, pubLimit), "")
 	}
@@ -333,7 +333,7 @@ func detailEmbed(r *Round, x Result, names map[string]string, pv, av []string) (
 	}
 	e := &discordgo.MessageEmbed{Title: cut(title, 256), Color: color, Description: cut(strings.Join(body, "\n"), 4096)}
 	if incomplete {
-		e.Footer = &discordgo.MessageEmbedFooter{Text: "投票的人太多，这里只列一部分，完整名单在附件里"}
+		e.Footer = &discordgo.MessageEmbedFooter{Text: "投票人过多，此处仅展示部分，完整名单见附件"}
 	}
 	return e, incomplete
 }
@@ -363,12 +363,12 @@ func candidateMarkdown(r *Round, x Result, names map[string]string, pv, av []str
 	}
 	head := fmt.Sprintf("## #%d %s（%s）", x.Rank, orID(names, x.UserID), x.UserID)
 	if x.Elected {
-		head += " — 已当选"
+		head += " — 当选"
 	}
 	parts := []string{
 		fmt.Sprintf("# 募选 #%d｜%s", r.ID, r.Title), head,
-		"- 总分（得票率）：" + pct(x.FinalScore, 2),
-		fmt.Sprintf("- 大众 %d 票，管理 %d 票", len(pv), len(av)), "",
+		"- 综合得票率：" + pct(x.FinalScore, 2),
+		fmt.Sprintf("- 大众票：%d　管理票：%d", len(pv), len(av)), "",
 	}
 	if r.EnablePublic {
 		parts = append(parts, fmt.Sprintf("### 大众投票者（%d 人）", len(pv)), table(pv))

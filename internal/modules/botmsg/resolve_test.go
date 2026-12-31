@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/bwmarrin/discordgo"
+
+	"github.com/Odysseia-Works/Odysseia-bot-of/internal/core"
 )
 
 const (
@@ -171,14 +173,14 @@ func TestResolveTags(t *testing.T) {
 	if got, err := resolveTags(forum, " "); err != nil || got != nil {
 		t.Fatalf("不要求标签时可以不填：%v %v", got, err)
 	}
-	if _, err := resolveTags(forum, "公告,没有"); err == nil || !strings.Contains(err.Error(), "没有这些标签：`没有`") || !strings.Contains(err.Error(), "`规则`") {
+	if _, err := resolveTags(forum, "公告,没有"); err == nil || !strings.Contains(err.Error(), "找不到标签：`没有`") || !strings.Contains(err.Error(), "`规则`") {
 		t.Fatalf("未知标签：%v", err)
 	}
-	if _, err := resolveTags(forum, "1,2,3,4,5,6"); err == nil || !strings.Contains(err.Error(), "最多 5 个标签") {
+	if _, err := resolveTags(forum, "1,2,3,4,5,6"); err == nil || !strings.Contains(err.Error(), "最多只能有 5 个") {
 		t.Fatalf("超过 5 个：%v", err)
 	}
 	forum.Flags = discordgo.ChannelFlagRequireTag
-	if _, err := resolveTags(forum, ""); err == nil || !strings.Contains(err.Error(), "至少要带一个标签") {
+	if _, err := resolveTags(forum, ""); err == nil || !strings.Contains(err.Error(), "要求每个帖子至少有一个标签") {
 		t.Fatalf("必须选标签：%v", err)
 	}
 }
@@ -209,11 +211,11 @@ func TestCanView(t *testing.T) {
 		{"kicked", []string{"staff"}, false},    // 对个人的覆盖最后算
 	}
 	for _, c := range cases {
-		if got := canView(g, secret, c.user, c.roles); got != c.want {
+		if got := core.CanView(g, secret, c.user, c.roles); got != c.want {
 			t.Errorf("%s %v：%v", c.user, c.roles, got)
 		}
 	}
-	if !canView(g, &discordgo.Channel{}, "u", nil) {
+	if !core.CanView(g, &discordgo.Channel{}, "u", nil) {
 		t.Fatal("公开频道谁都看得到")
 	}
 }

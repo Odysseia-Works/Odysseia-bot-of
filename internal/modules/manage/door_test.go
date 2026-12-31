@@ -55,12 +55,12 @@ func TestParseResumeTime(t *testing.T) {
 		t.Errorf("显示不对：%s", formatBeijing(got))
 	}
 	for in, want := range map[string]string{
-		"2026/11/22 13:00": "恢复时间要写成 YYYY-MM-DD HH:mm（北京时间）",
-		"2026-11-22 13:0":  "恢复时间要写成 YYYY-MM-DD HH:mm（北京时间）",
-		"2026-02-30 13:00": "没有这个时间，请检查年月日和时分",
-		"2026-11-22 25:00": "没有这个时间，请检查年月日和时分",
-		"2026-11-22 12:59": "恢复时间至少要在 1 小时以后",
-		"2020-01-01 00:00": "恢复时间至少要在 1 小时以后",
+		"2026/11/22 13:00": "恢复时间格式错误，请使用 YYYY-MM-DD HH:mm（北京时间）",
+		"2026-11-22 13:0":  "恢复时间格式错误，请使用 YYYY-MM-DD HH:mm（北京时间）",
+		"2026-02-30 13:00": "无效的恢复时间，请检查年月日和时分",
+		"2026-11-22 25:00": "无效的恢复时间，请检查年月日和时分",
+		"2026-11-22 12:59": "预约恢复时间必须至少提前 1 小时",
+		"2020-01-01 00:00": "预约恢复时间必须至少提前 1 小时",
 	} {
 		if _, err := parseResumeTime(in, now); err == nil || err.Error() != want {
 			t.Errorf("%q：得到 %v，应为 %s", in, err, want)
@@ -182,7 +182,7 @@ func TestDoorFlow(t *testing.T) {
 
 func TestCloseDoorText(t *testing.T) {
 	now := time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)
-	if s := closeDoorText(now.Add(24*time.Hour), time.Time{}); s != "🔒 **关门了：服务器邀请已暂停**\n\n不设恢复时间，bot 会一直托管，等 `/管理 开门` 再恢复邀请。\nDiscord 这边的暂停到：<t:1795392000:F>\nDiscord 每次最多暂停 24 小时，bot 会在到期前自动续上。" {
-		t.Errorf("关门回复不对：\n%s", s)
+	if s := closeDoorText(now.Add(24*time.Hour), time.Time{}); s != "🔒 **已关门：服务器邀请已暂停**\n\n已启用无限期托管，直到执行 `/管理 开门` 才恢复邀请。\nDiscord 当前暂停截止：<t:1795392000:F>\nBot 会在 Discord 的 24 小时限制到期前自动续期。" {
+		t.Errorf("文案和 TPB 不一致：\n%s", s)
 	}
 }
