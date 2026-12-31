@@ -165,7 +165,7 @@ func (runHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Action)
 }
 
 // settleBounded 结算要逐个查人、摘组，人多时会超过一次操作的时限，所以放到后台跑：
-// waitSettle 内跑完就直接返回结果，没跑完先回「还在进行」，结果照样写到 BOT监控室、更新到问询面板。
+// waitSettle 内跑完就直接返回结果，没跑完先回「还在进行」，结果照样写到 bot 监控频道、更新到问询面板。
 func (s *service) settleBounded(ctx context.Context, roundID int64, c *Config) (string, error) {
 	type res struct {
 		msg string
@@ -215,8 +215,8 @@ func (applyHandler) Request(ctx context.Context, rt *core.Runtime, a *core.Actio
 
 func (applyHandler) Describe(rt *core.Runtime, a *core.Action) []string {
 	return []string{
-		fmt.Sprintf("确定要申请 <@&%s> 吗？（公开招募场次 #%s）", a.RoleID, extra(a, "round")),
-		"点确认时会再查一遍入服时间、冲突身份组和剩余名额。",
+		fmt.Sprintf("请确认申请 <@&%s>（公开招募场次 #%s）。", a.RoleID, extra(a, "round")),
+		"确认时会再次检查入服时间、冲突身份组和实时剩余名额。",
 	}
 }
 

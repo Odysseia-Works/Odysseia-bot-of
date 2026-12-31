@@ -18,6 +18,7 @@ package punish
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -36,6 +37,9 @@ const (
 	// renewLogQuiet 同一条记录在同一个服务器续期失败，多久内只记一次日志。
 	renewLogQuiet = 6 * time.Hour
 )
+
+// rejoinWarnRetry 补警告身份组失败后隔多久再试。
+var rejoinWarnRetry = 5 * time.Second
 
 // RenewTag 续期时审核日志理由的开头（联动侧靠它认出是续期，不是新的禁言）。
 const RenewTag = "续期：处罚编号 "
@@ -199,11 +203,48 @@ func renewTimeouts(ctx context.Context, rt *core.Runtime) {
 	}
 }
 
-// onRejoin 成员加入：这个人还有没结束的长禁言（执行范围包括这个服务器），离开期间超时到期了的，按记录重新超时。
+// rejoinWarn 成员加入：警告还没到期的，补回这个服务器的被警告者身份组（退服时 Discord 会清掉身份组）。
+func rejoinWarn(ctx context.Context, rt *core.Runtime, ev *discordgo.GuildMemberAdd) {
+	g := rt.Cfg.Guild(ev.GuildID)
+	role := g.Roles["warned"]
+	if role == "" || slices.Contains(ev.Roles, role) || rt.Paused(ctx) {
+		return
+	}
+	active := false
+	for _, from := range warnGuilds(rt, ev.GuildID) {
+		on, err := rt.Store.ActiveWarning(ctx, from, ev.User.ID, 0, time.Now())
+		if err != nil {
+			rt.Log.Warn("成员加入时查警告记录失败", "user", ev.User.ID, "err", err)
+			return
+		}
+		active = active || on
+	}
+	if !active {
+		return
+	}
+	var err error
+	for n := 0; n < 3; n++ { // 只有这一次机会，失败多试两次
+		if n > 0 && !core.Sleep(ctx, rejoinWarnRetry) {
+			return
+		}
+		if err = rt.S.GuildMemberRoleAdd(ev.GuildID, ev.User.ID, role, discordgo.WithContext(ctx),
+			core.AuditReason("警告没到期，重新加入时补回被警告者身份组")); err == nil {
+			_ = rt.Store.Log(ctx, "", "", "warn_role_restored", map[string]any{"guild": ev.GuildID, "user": ev.User.ID})
+			return
+		}
+		if core.IsNotFound(err) {
+			return // 又走了
+		}
+	}
+	rt.Audit(ev.GuildID, fmt.Sprintf("⚠️ <@%s> 重新加入时警告还没到期，但被警告者身份组没补上，请手动加。错误：%s", ev.User.ID, core.ExplainError(err)))
+}
+
+// onRejoin 成员加入：先补警告身份组（rejoinWarn）；这个人还有没结束的长禁言（执行范围包括这个服务器），离开期间超时到期了的，按记录重新超时。
 func onRejoin(ctx context.Context, rt *core.Runtime, ev *discordgo.GuildMemberAdd) {
 	if ev == nil || ev.Member == nil || ev.User == nil || rt.Cfg.Guild(ev.GuildID) == nil {
 		return
 	}
+	rejoinWarn(ctx, rt, ev)
 	now := time.Now()
 	list, err := rt.Store.ListPunishments(ctx, ev.User.ID, 50)
 	if err != nil {

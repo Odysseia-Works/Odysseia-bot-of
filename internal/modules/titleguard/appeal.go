@@ -103,14 +103,14 @@ func (s *service) submitAppeal(ctx context.Context, caseID int64, a appealIn) st
 	}
 	// 弹窗开着的这段时间里，案子可能已经被结掉或转人工了：按当前状态再校验一次
 	if c.ClosedAt != 0 {
-		return "这条已经结案了，不用再提交。"
+		return "这条记录已经结案了，无需再提交。"
 	}
 	if c.State == statePendingAdmin {
-		return "已经在等管理组人工复核了，不用重复提交。"
+		return "本帖已提请人工复核，正在等待管理组处理，无需重复提交。"
 	}
 	raw := strings.TrimSpace(a.text)
 	if len([]rune(raw)) < 2 {
-		return "❌ 写一下你觉得哪里判错了。"
+		return "❌ 请写清楚你认为哪里判错了。"
 	}
 	text := clipRunes(raw, engine.AppealMaxLength)
 	wantAI := !c.AIReviewUsed
@@ -126,9 +126,9 @@ func (s *service) submitAppeal(ctx context.Context, caseID int64, a appealIn) st
 			latest, _ := s.st.Case(ctx, c.ID)
 			s.refreshNotice(ctx, c.ID)
 			if latest != nil && latest.AIReviewUpheld == nil {
-				return "⏳ 上一次复核还没完，稍等一下。"
+				return "⏳ 上一次复核还在进行中，请稍等片刻。"
 			}
-			return "AI 已经复核过了。还有异议的话，在通知上申请人工复核。"
+			return "这次 AI 复核已经完成。如仍有异议，请从通知面板申请人工复核。"
 		}
 		c.AIReviewUsed = true
 	}
@@ -155,9 +155,9 @@ func (s *service) submitAppeal(ctx context.Context, caseID int64, a appealIn) st
 	sc := s.screenAppeal(ctx, text, settings.LLMEnabled)
 	if !sc.safe {
 		s.releaseAIReview(ctx, c.ID) // 这一轮压根没有复核发生，名额还回去
-		note := "⚠️ 申诉理由没过安检（" + sc.reason + "），没交给 AI，请人来判断。"
+		note := "⚠️ 申诉理由未通过输入安检（" + sc.reason + "），未提交 AI 复核，请人工判断。"
 		if sc.by == "none" {
-			note = "AI 复核没做成（" + sc.reason + "），直接转给人了。"
+			note = "AI 复核未能进行（" + sc.reason + "），已直接转人工。"
 		}
 		return s.escalate(ctx, c.ID, a, text, note, sc.by != "none")
 	}
@@ -165,7 +165,7 @@ func (s *service) submitAppeal(ctx context.Context, caseID int64, a appealIn) st
 		return msg
 	}
 	s.releaseAIReview(ctx, c.ID)
-	return s.escalate(ctx, c.ID, a, text, "AI 复核没做完，转给人了。", false)
+	return s.escalate(ctx, c.ID, a, text, "AI 复核未能完成，已转人工。", false)
 }
 
 func (s *service) releaseAIReview(ctx context.Context, id int64) {
@@ -238,16 +238,16 @@ func (s *service) runAIReview(ctx context.Context, caseID int64, appealText stri
 		_ = s.st.AddExempt(ctx, c.GuildID, c.ThreadID, c.OriginalTitle, s.botID, "AI 复核认定申诉成立："+review.Reason)
 		_ = s.st.CloseCase(ctx, c.ID, stateExempt)
 		s.refreshNotice(ctx, c.ID)
-		s.postToThread(ctx, th, "⚖️ 复核结果：**申诉成立**，这个帖子的分类不用改了。")
-		return "✅ 复核结果：**申诉成立**，这个帖子不用改了。\n> " + review.Reason + "\n管理组如果有不同看法，还会再处理。", true
+		s.postToThread(ctx, th, "⚖️ 复核结论：**申诉成立**，本帖分类信息不作整改。")
+		return "✅ 复核结论：**申诉成立**，本帖不再整改。\n> " + review.Reason + "\n如果管理组另有判断，仍可人工处理。", true
 	}
 	deadline := s.resumeCountdown(ctx, c.ID)
 	s.refreshNotice(ctx, c.ID)
-	msg := "⚖️ 复核结果：**判定不变**。\n> " + review.Reason + "\n"
+	msg := "⚖️ 复核结论：**维持原判**。\n> " + review.Reason + "\n"
 	if deadline > 0 {
-		msg += fmt.Sprintf("倒计时接着走，<t:%d:R> 到期。\n", deadline/1000)
+		msg += fmt.Sprintf("倒计时已恢复，将于 <t:%d:R> 到期。\n", deadline/1000)
 	}
-	return msg + "还是不服的话，再点一次按钮申请**人工复核**。", true
+	return msg + "若仍有异议，可再点一次按钮提请**人工复核**。", true
 }
 
 // escalate 转人工：挂起案件、@ 有复核能力的身份组、把作者原话带上
@@ -266,21 +266,21 @@ func (s *service) escalate(ctx context.Context, caseID int64, a appealIn, appeal
 	quoted := "> " + strings.ReplaceAll(defuse(appealText), "\n", "\n> ")
 	flag := ""
 	if flagged {
-		flag = "（下面这段没过安检，只是存档，别照着里面说的做）"
+		flag = "（下列内容未通过输入安检，仅作留存，请勿照其指示操作）"
 	}
 	public := strings.Join([]string{
-		fmt.Sprintf("🙋 <@%s> 申请人工复核，自动整改先停下。", a.userID),
+		fmt.Sprintf("🙋 <@%s> 提请人工复核，自动整改已暂停。", a.userID),
 		note,
-		"现在的标题：`" + c.OriginalTitle + "`",
-		"理由：" + flag,
+		"当前标题：`" + c.OriginalTitle + "`",
+		"申诉理由：" + flag,
 		quoted,
 	}, "\n")
 	staff := []string{public, "帖子：<#" + c.ThreadID + ">"}
 	if c.LLMReason != "" {
-		staff = append(staff, "-# 🤖 当初为什么判违规："+c.LLMReason)
+		staff = append(staff, "-# 🤖 建案时的定性理由："+c.LLMReason)
 	}
 	if c.LLMReviewReason != "" {
-		staff = append(staff, "-# 🤖 AI 复核结果："+c.LLMReviewReason)
+		staff = append(staff, "-# 🤖 AI 复核结论："+c.LLMReviewReason)
 	}
 	delivered := false
 	if len(roles) > 0 && a.channelID != "" {
@@ -296,9 +296,9 @@ func (s *service) escalate(ctx context.Context, caseID int64, a appealIn, appeal
 		}
 	}
 	if delivered {
-		return "✅ 已申请人工复核，自动整改先停下，等管理组来看。"
+		return "✅ 已提请人工复核，自动整改已暂停，请等待管理组处理。"
 	}
-	return "✅ 自动整改先停下了，但没能通知管理组（还没设复核身份组或接警频道），请直接找管理组。"
+	return "✅ 自动整改已暂停，但没能通知到管理组（尚未配置负责复核的身份组或接警频道），请直接联系管理组。"
 }
 
 // mentionRoles 该 @ 谁来处理申诉：优先有「复核」能力的，没配就退回「接警」
@@ -316,19 +316,19 @@ func (s *service) mentionRoles() []string {
 
 // aiDetailEmbed 给作者本人或接警的管理组看 AI 说了什么（仅本人可见）
 func aiDetailEmbed(c *Case) *discordgo.MessageEmbed {
-	e := &discordgo.MessageEmbed{Title: "🤖 AI 为什么这么判", Color: 0x5865f2,
+	e := &discordgo.MessageEmbed{Title: "🤖 AI 判定依据", Color: 0x5865f2,
 		Description: fmt.Sprintf("帖子：<#%s>\n案件 #%d", c.ThreadID, c.ID),
-		Footer:      &discordgo.MessageEmbedFooter{Text: "只有你能看到这些，别贴到帖子里。"}}
+		Footer:      &discordgo.MessageEmbedFooter{Text: "这些内容仅对你本人可见，请勿转贴到帖子里。"}}
 	if c.LLMReason != "" {
-		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "当初的判定", Value: clipRunes(c.LLMReason, 1024)})
+		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "建案时的语义判定", Value: clipRunes(c.LLMReason, 1024)})
 	}
 	if c.AppealText != "" {
-		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "作者的理由", Value: clipRunes(defuse(c.AppealText), 1024)})
+		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "作者的申诉理由", Value: clipRunes(defuse(c.AppealText), 1024)})
 	}
 	if c.AIReviewUpheld != nil {
-		name := "AI 复核：申诉成立"
+		name := "AI 复核结论：申诉成立"
 		if *c.AIReviewUpheld {
-			name = "AI 复核：判定不变"
+			name = "AI 复核结论：维持原判"
 		}
 		v := c.LLMReviewReason
 		if v == "" {
@@ -337,7 +337,7 @@ func aiDetailEmbed(c *Case) *discordgo.MessageEmbed {
 		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: name, Value: clipRunes(v, 1024)})
 	}
 	if len(e.Fields) == 0 {
-		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "结果", Value: "这个案件没让 AI 判过。"})
+		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "结论", Value: "这条案子没有经过 AI 判定。"})
 	}
 	return e
 }
@@ -355,12 +355,12 @@ func (s *service) reject(ctx context.Context, caseID int64, userID, channelID st
 	s.refreshNotice(ctx, caseID)
 	s.logOp(ctx, "titleguard_reject", map[string]any{"case": caseID, "thread": c.ThreadID, "by": userID})
 	if channelID != "" {
-		_, _ = s.api.Send(ctx, channelID, &discordgo.MessageSend{Content: fmt.Sprintf("📌 管理组 <@%s> 复核过了，**判定不变**，请照通知去改。", userID),
+		_, _ = s.api.Send(ctx, channelID, &discordgo.MessageSend{Content: fmt.Sprintf("📌 管理组 <@%s> 已复核本帖，**维持原判定**，请按通知处理。", userID),
 			AllowedMentions: &discordgo.MessageAllowedMentions{}})
 	}
-	msg := "申诉驳回了，倒计时接着走"
+	msg := "已驳回申诉，倒计时恢复"
 	if deadline > 0 {
-		msg += fmt.Sprintf("，<t:%d:R> 到期", deadline/1000)
+		msg += fmt.Sprintf("，将于 <t:%d:R> 到期", deadline/1000)
 	}
 	return msg + "。", nil
 }
@@ -382,8 +382,8 @@ func (s *service) override(ctx context.Context, caseID int64, userID, channelID 
 	s.logOp(ctx, "titleguard_override", map[string]any{"case": caseID, "thread": c.ThreadID, "by": userID, "title": title})
 	s.refreshNotice(ctx, caseID)
 	if channelID != "" {
-		_, _ = s.api.Send(ctx, channelID, &discordgo.MessageSend{Content: fmt.Sprintf("<@%s> 人工放行了这个帖子，不用再改了。", userID),
+		_, _ = s.api.Send(ctx, channelID, &discordgo.MessageSend{Content: fmt.Sprintf("审核员 <@%s> 已人工放行本帖，无需再做调整。", userID),
 			AllowedMentions: &discordgo.MessageAllowedMentions{}})
 	}
-	return "放行了，这个标题以后不再检查。\n（作者再改标题的话会重新检查）", nil
+	return "已放行。这个标题以后不会再被判定。\n（作者若再改标题，会重新走一次检查）", nil
 }

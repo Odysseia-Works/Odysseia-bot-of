@@ -120,7 +120,7 @@ func TestCustomID(t *testing.T) {
 		}
 	}
 	if !tpbLegacy("preset_confirm_8c1f") || !tpbLegacy("discussion_preset_edit_x") || !tpbLegacy("preset_panel_add_role") || tpbLegacy("summary:ok:p:1") {
-		t.Fatal("旧 bot 的卡识别不对")
+		t.Fatal("TPB 旧卡识别不对")
 	}
 }
 
@@ -136,7 +136,7 @@ func TestEmbeds(t *testing.T) {
 			t.Fatalf("%s 超过 1024 字", f.Name)
 		}
 	}
-	if names["创建者"] != "<@b>" || names["开始时间"] != "（没填）" || names["模型"] != "m" {
+	if names["创建者"] != "<@b>" || names["开始时间"] != "（未设置）" || names["模型"] != "m" {
 		t.Fatalf("%+v", names)
 	}
 	for k := range names {
@@ -145,7 +145,7 @@ func TestEmbeds(t *testing.T) {
 		}
 	}
 	l := presetListEmbed([]preset{{Name: "公开", OwnerID: "b", IsPublic: true}, {Name: "我的", OwnerID: "a"}}, "a", 5)
-	if l.Footer.Text != "你的私有预设 1/5 · 别人的公开预设 1 个" || !strings.Contains(l.Description, "• 🌍 **公开** · <@b> 的") {
+	if l.Footer.Text != "私有 1/5 | 可用公开 1 个" || !strings.Contains(l.Description, "• 🌍 **公开** (by <@b>)") {
 		t.Fatalf("%s\n%s", l.Footer.Text, l.Description)
 	}
 	m := editModal(&flow{ID: "x", Kind: flowDiscussion, StartTime: "2026-11-01"})

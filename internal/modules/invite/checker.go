@@ -125,7 +125,7 @@ func healthCheck(ctx context.Context, rt *core.Runtime, now time.Time) {
 			continue
 		}
 		if changed, _ := s.setStatus(ctx, r.ID, stActive, stSuspect, now); changed {
-			sendLog(rt, ci.MainGuild, sub, fmt.Sprintf("🟡 **邀请码可能被别人用了**\n领码人：<@%s>\n邀请码：`%s`\n码已经用掉，但领码人不在分服里，稍后再确认一次…", r.Owner, r.Code))
+			sendLog(rt, ci.MainGuild, sub, fmt.Sprintf("🟡 **码疑似泄漏**\n码主: <@%s>\n邀请码: `%s`\n码已消失但码主未在分服中，等待二次确认...", r.Owner, r.Code))
 		}
 	}
 
@@ -146,7 +146,19 @@ func healthCheck(ctx context.Context, rt *core.Runtime, now time.Time) {
 		}
 		if in {
 			if changed, _ := s.setStatus(ctx, r.ID, stSuspect, stConsumed, now); changed {
-				sendLog(rt, ci.MainGuild, sub, fmt.Sprintf("✅ **领码人已进分服（复查没问题）**\n领码人：<@%s>\n邀请码：`%s`", r.Owner, r.Code))
+				sendLog(rt, ci.MainGuild, sub, fmt.Sprintf("✅ **码主已加入（二次确认通过）**\n码主: <@%s>\n邀请码: `%s`", r.Owner, r.Code))
+			}
+			continue
+		}
+		// 码不见了不等于被人用了：也可能是有人在分服删了这个邀请。这段时间真有人没领码就进来（bot 已踢或封），才算泄漏。
+		used, err := strangerJoined(ctx, rt, sub.Guild, r.CreatedAt, r.ExpiresAt.Add(gracePeriod))
+		if err != nil {
+			rt.Log.Warn("查分服进服记录失败，下一轮再看", "request", r.ID, "err", err)
+			continue
+		}
+		if !used {
+			if changed, _ := s.setStatus(ctx, r.ID, stSuspect, stExpired, now); changed {
+				sendLog(rt, ci.MainGuild, sub, fmt.Sprintf("⚪ **邀请码提前没了，但没发现别人用它进来**\n领码人：<@%s>\n邀请码：`%s`\n可能是有人在分服删了这个邀请，不拉黑", r.Owner, r.Code))
 			}
 			continue
 		}
@@ -158,14 +170,22 @@ func healthCheck(ctx context.Context, rt *core.Runtime, now time.Time) {
 	}
 }
 
+// strangerJoined 这段时间里有没有人没领码就进了分服（applyJoin 踢出或封禁时记的操作日志）。
+func strangerJoined(ctx context.Context, rt *core.Runtime, guild string, from, to time.Time) (bool, error) {
+	var n int
+	err := rt.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM oplog WHERE event IN ('invite_ban','invite_kick')
+		AND ts BETWEEN ? AND ? AND json_extract(detail,'$.guild')=?`, from.Unix(), to.Unix(), guild).Scan(&n)
+	return n > 0, err
+}
+
 func confirmMisuse(ctx context.Context, rt *core.Runtime, ci *config.ControlledInvite, sub *config.InviteSub, r *request, now time.Time) {
 	if !sub.BlacklistOnMisuse() {
-		sendLog(rt, ci.MainGuild, sub, fmt.Sprintf("🔴 **邀请码确认被别人用了**\n领码人：<@%s>\n邀请码：`%s`\n码用掉了，领码人一直没进分服（没开「误用拉黑领码人」，不处理）", r.Owner, r.Code))
+		sendLog(rt, ci.MainGuild, sub, fmt.Sprintf("🔴 **确认码泄漏**\n码主: <@%s>\n邀请码: `%s`\n码被使用但码主始终未出现在分服中（误用拉黑策略未开启）", r.Owner, r.Code))
 		return
 	}
 	if err := storeOf(rt).addBlacklist(ctx, r.MainGuild, r.Owner, r.SubGuild, "邀请码被他人使用（系统自动检测）", r.ID, createdBySystem, now); err != nil {
 		rt.Log.Warn("拉黑泄漏邀请码的申请人失败", "user", r.Owner, "err", err)
 	}
 	_ = rt.Store.Log(ctx, "", createdBySystem, "invite_blacklist", map[string]any{"user": r.Owner, "sub": r.SubGuild, "request": r.ID})
-	sendLog(rt, ci.MainGuild, sub, fmt.Sprintf("🔴 **邀请码确认被别人用了 · 领码人已拉黑**\n领码人：<@%s>\n邀请码：`%s`\n码用掉了，领码人一直没进分服", r.Owner, r.Code))
+	sendLog(rt, ci.MainGuild, sub, fmt.Sprintf("🔴 **确认码泄漏 - 码主已拉黑**\n码主: <@%s>\n邀请码: `%s`\n码被使用但码主始终未出现在分服中", r.Owner, r.Code))
 }

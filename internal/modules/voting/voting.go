@@ -98,7 +98,7 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 			return true
 		}
 		respond(rt, i, &discordgo.InteractionResponseData{
-			Content: "点下面的按钮，填写投票内容：",
+			Content: "点击下方按钮来设置投票详情：",
 			Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
 				discordgo.Button{Label: "📊 设置投票", Style: discordgo.PrimaryButton, CustomID: btnSetup},
 			}}},
@@ -106,7 +106,7 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 	case subNotifyEntry, subNotifyView:
 		handleNotifyCommand(ctx, rt, i)
 	default:
-		rt.ReplyEphemeral(i, "❌ 没有这个子指令。")
+		rt.ReplyEphemeral(i, "❌ 未知的子指令。")
 	}
 	return true
 }
@@ -119,7 +119,7 @@ func (m *Module) mayCreate(rt *core.Runtime, i *discordgo.InteractionCreate) boo
 	}
 	actor := core.SubjectOf(i.Member)
 	if !rt.Policy.Can(actor, kindCreate) {
-		rt.ReplyEphemeral(i, "❌ 你不能发起投票（没有「发起投票」权限）")
+		rt.ReplyEphemeral(i, "❌ 你没有「发起投票」的权限")
 		return false
 	}
 	return true
@@ -207,13 +207,13 @@ func showSetupModal(rt *core.Runtime, i *discordgo.InteractionCreate) {
 		Type: discordgo.InteractionResponseModal,
 		Data: &discordgo.InteractionResponseData{
 			CustomID: modalSetup,
-			Title:    "填写投票内容",
+			Title:    "设置投票详情",
 			Components: []discordgo.MessageComponent{
-				textInput("vote_title", "投票主题", discordgo.TextInputShort, "这次投什么？", true, 100),
-				textInput("vote_options", "选项（英文逗号隔开）", discordgo.TextInputParagraph, "选项1,选项2,选项3", true, 500),
-				textInput("vote_roles", "谁能投（身份组，逗号隔开，不填就是所有人）", discordgo.TextInputShort, "身份组1,身份组2", false, 200),
-				textInput("vote_end_time", "投票结束时间", discordgo.TextInputShort, "比如 6d4h27m、72h、30min，或者直接写分钟数", true, 20),
-				textInput("vote_settings", "设置（匿名:是/否,实时显示:是/否）", discordgo.TextInputShort, "匿名:否,实时显示:是", false, 50),
+				textInput("vote_title", "投票主题", discordgo.TextInputShort, "请输入投票主题...", true, 100),
+				textInput("vote_options", "投票选项 (用逗号分隔)", discordgo.TextInputParagraph, "选项1,选项2,选项3", true, 500),
+				textInput("vote_roles", "允许投票的身份组 (用逗号分隔，留空表示所有人)", discordgo.TextInputShort, "身份组1,身份组2", false, 200),
+				textInput("vote_end_time", "投票结束时间", discordgo.TextInputShort, "例：6d4h27m, 72h, 30min, 或直接输入分钟数", true, 20),
+				textInput("vote_settings", "投票设置 (匿名:是/否,实时显示:是/否)", discordgo.TextInputShort, "匿名:否,实时显示:是", false, 50),
 			},
 		},
 	})
@@ -251,7 +251,7 @@ func (m *Module) onSetupSubmit(ctx context.Context, rt *core.Runtime, i *discord
 	f := modalValues(i)
 	title := strings.TrimSpace(f["vote_title"])
 	if title == "" {
-		rt.ReplyEphemeral(i, "❌ 请填写投票主题")
+		rt.ReplyEphemeral(i, "❌ 投票主题不能为空")
 		return
 	}
 	options, err := parseOptions(f["vote_options"])
@@ -371,7 +371,7 @@ func (createHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Acti
 	if err := st.setMessage(ctx, v.ID, msg.ID); err != nil {
 		rt.Log.Warn("记投票面板消息失败", "vote", v.ID, "err", err)
 	}
-	return fmt.Sprintf("投票发起了：「%s」https://discord.com/channels/%s/%s/%s （投票 ID %s，<t:%d:F> 截止）",
+	return fmt.Sprintf("投票已成功创建！「%s」https://discord.com/channels/%s/%s/%s （投票ID %s，<t:%d:F> 截止）",
 		v.Title, v.GuildID, v.ChannelID, msg.ID, v.ID, v.EndAt.Unix()), nil
 }
 
@@ -385,47 +385,47 @@ func (m *Module) onVote(ctx context.Context, rt *core.Runtime, i *discordgo.Inte
 	st := storeOf(rt)
 	v, err := st.get(ctx, voteID)
 	if errors.Is(err, errNotFound) || (err == nil && v.GuildID != i.GuildID) {
-		rt.ReplyEphemeral(i, "❌ 找不到这个投票，可能已经过期了")
+		rt.ReplyEphemeral(i, "❌ 投票不存在或已过期")
 		return
 	}
 	if err != nil {
 		rt.Log.Warn("读投票失败", "vote", voteID, "err", err)
-		rt.ReplyEphemeral(i, "❌ 没投上，稍后再试")
+		rt.ReplyEphemeral(i, "❌ 投票失败，请稍后重试")
 		return
 	}
 	if v.Status != statusOpen || time.Now().After(v.EndAt) {
-		rt.ReplyEphemeral(i, "❌ 这个投票已经结束了")
+		rt.ReplyEphemeral(i, "❌ 投票已结束")
 		return
 	}
 	if !canVote(v, i.Member.Roles) {
-		rt.ReplyEphemeral(i, "❌ 这个投票只限部分身份组参加，你不在其中")
+		rt.ReplyEphemeral(i, "❌ 您没有权限参与此投票")
 		return
 	}
 	if idx < 0 || idx >= len(v.Options) {
-		rt.ReplyEphemeral(i, "❌ 没有这个选项")
+		rt.ReplyEphemeral(i, "❌ 无效的投票选项")
 		return
 	}
 	if rt.Paused(ctx) {
-		rt.ReplyEphemeral(i, "❌ bot 暂停中，这一票没有记下。")
+		rt.ReplyEphemeral(i, "❌ bot 已被暂停，现在不处理投票，您的操作未被记录。")
 		return
 	}
 	prev, canceled, err := st.cast(ctx, voteID, i.Member.User.ID, idx, time.Now())
 	switch {
 	case errors.Is(err, errEnded):
-		rt.ReplyEphemeral(i, "❌ 这个投票已经结束了")
+		rt.ReplyEphemeral(i, "❌ 投票已结束")
 		return
 	case err != nil:
 		rt.Log.Warn("记票失败", "vote", voteID, "err", err)
-		rt.ReplyEphemeral(i, "❌ 没投上，稍后再试")
+		rt.ReplyEphemeral(i, "❌ 投票失败，请稍后重试")
 		return
 	}
 	switch {
 	case canceled:
-		rt.ReplyEphemeral(i, fmt.Sprintf("✅ 已撤回你投给「%s」的票", v.Options[idx]))
+		rt.ReplyEphemeral(i, fmt.Sprintf("✅ 已取消对\"%s\"的投票", v.Options[idx]))
 	case prev >= 0 && prev < len(v.Options):
-		rt.ReplyEphemeral(i, fmt.Sprintf("✅ 已改投：「%s」→「%s」", v.Options[prev], v.Options[idx]))
+		rt.ReplyEphemeral(i, fmt.Sprintf("✅ 已将投票从\"%s\"更改为\"%s\"", v.Options[prev], v.Options[idx]))
 	default:
-		rt.ReplyEphemeral(i, fmt.Sprintf("✅ 你投给了「%s」", v.Options[idx]))
+		rt.ReplyEphemeral(i, fmt.Sprintf("✅ 已投票给\"%s\"", v.Options[idx]))
 	}
 	// 不实时显示的面板上也有「总参与人数」，所以都刷新
 	m.refreshSoon(rt, voteID)
@@ -435,12 +435,12 @@ func (m *Module) onResult(ctx context.Context, rt *core.Runtime, i *discordgo.In
 	st := storeOf(rt)
 	v, err := st.get(ctx, voteID)
 	if err != nil || v.GuildID != i.GuildID {
-		rt.ReplyEphemeral(i, "❌ 找不到这个投票，可能已经过期了")
+		rt.ReplyEphemeral(i, "❌ 投票不存在或已过期")
 		return
 	}
 	t, err := st.tally(ctx, v)
 	if err != nil {
-		rt.ReplyEphemeral(i, "❌ 没投上，稍后再试")
+		rt.ReplyEphemeral(i, "❌ 投票失败，请稍后重试")
 		return
 	}
 	respond(rt, i, &discordgo.InteractionResponseData{Embeds: []*discordgo.MessageEmbed{resultEmbed(v, t, false, time.Now())}})

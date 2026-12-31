@@ -135,11 +135,11 @@ func TestExempt(t *testing.T) {
 
 func TestTopLink(t *testing.T) {
 	msg := TopLinkMessage("g", "t")
-	if msg.Embeds[0].Footer.Text != TopLinkMarker || msg.Embeds[0].Title != "🚀 回到顶部" {
+	if msg.Embeds[0].Footer.Text != TopLinkMarker || msg.Embeds[0].Title != "🚀 一键回到顶部" {
 		t.Fatalf("回顶消息内容不对")
 	}
 	btn := msg.Components[0].(discordgo.ActionsRow).Components[0].(discordgo.Button)
-	if btn.URL != "https://discord.com/channels/g/t/0" || btn.Label != "跳到第一楼" {
+	if btn.URL != "https://discord.com/channels/g/t/0" || btn.Label != "回到帖子顶部" {
 		t.Fatalf("按钮不对：%+v", btn)
 	}
 	mine := &discordgo.Message{Author: &discordgo.User{ID: "me"}, Embeds: msg.Embeds}

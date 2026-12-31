@@ -56,7 +56,7 @@ func nextLifeStep(rule *config.RoleApply, start, lastAsk, now time.Time) lifeSte
 	if t == nil {
 		return stepNone
 	}
-	if t.AskEvery <= 0 || age < t.AskEvery.D() {
+	if t.HandledBy != "" || t.AskEvery <= 0 || age < t.AskEvery.D() { // 别的 bot 在问就不重复问
 		return stepNone
 	}
 	k := int64(age / t.AskEvery.D()) // 现在该问到第几次
@@ -234,6 +234,11 @@ func keepText(t *config.ApplyTerm, at time.Time) string {
 	return s + fmt.Sprintf("\n从现在重新计期，下次 <t:%d:D> 再问你。", at.Add(t.AskEvery.D()).Unix())
 }
 
+// handledText 留任改由别的 bot 问以后，点了旧私信按钮的回执。
+func handledText(by string) string {
+	return "留任现在由" + by + "处理，这条私信不用再选。你的身份组和任职记录都没有变化。"
+}
+
 // stillHolds 人还在服务器、还拿着这个组。
 func stillHolds(mem *discordgo.Member, roleID string) bool {
 	return mem != nil && slices.Contains(mem.Roles, roleID)
@@ -349,6 +354,22 @@ func onTermButton(ctx context.Context, rt *core.Runtime, i *discordgo.Interactio
 		done("这个任期已经结束了，不用再选。")
 		return
 	}
+	if r := ruleOf(rt, g.RoleID); r != nil && r.Term != nil && r.Term.HandledBy != "" {
+		done(handledText(r.Term.HandledBy))
+		return
+	}
+	// 私信发出以后组可能已经被摘掉、人也可能退过服：先看实际有没有，没有就把记录结束掉，不续期也不公示。查不到时照原来的走。
+	// 还没回应过，最多查 1.5 秒，免得拖过 3 秒。
+	qctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	mem, err := rt.Member(qctx, g.GuildID, g.UserID)
+	cancel()
+	if err == nil && !stillHolds(mem, g.RoleID) {
+		_, _ = rt.Store.EndGrantByID(ctx, g.ID, "sync_missing_role", time.Now())
+		_ = rt.Store.Log(ctx, "", user.ID, "term_click_stale", map[string]any{"grant": g.ID, "role_id": g.RoleID})
+		done("你现在已经没有这个身份组了，这条任职记录已结束，不用再选。")
+		rt.Audit(g.GuildID, fmt.Sprintf("🗓️ **任期问询** · <@%s> 点了按钮，但已经没有 <@&%s>，现任记录已结束", g.UserID, g.RoleID))
+		return
+	}
 	if keep {
 		now := time.Now()
 		if ok, err := rt.Store.RenewGrant(ctx, g.ID, now); err != nil {
@@ -360,12 +381,13 @@ func onTermButton(ctx context.Context, rt *core.Runtime, i *discordgo.Interactio
 			return
 		}
 		_ = rt.Store.Log(ctx, "", user.ID, "term_keep", map[string]any{"grant": g.ID, "role_id": g.RoleID})
-		rt.Audit(g.GuildID, fmt.Sprintf("🗓️ **确认留任** · <@%s> · <@&%s>", g.UserID, g.RoleID))
 		var t *config.ApplyTerm
 		if r := ruleOf(rt, g.RoleID); r != nil {
 			t = r.Term
 		}
 		done(keepText(t, now))
+		// 放在回应之后：监控频道限速时发送要等，会拖过 3 秒，本人就看到「交互失败」
+		rt.Audit(g.GuildID, fmt.Sprintf("🗓️ **确认留任** · <@%s> · <@&%s>", g.UserID, g.RoleID))
 		return
 	}
 	if rt.Paused(ctx) {

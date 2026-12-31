@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
@@ -65,6 +67,21 @@ func VoterOK(m *discordgo.Member, verifiedRole string, joinDays int, now time.Ti
 		}
 	}
 	return true
+}
+
+// VoterRuleText 给成员看的计票规则，和 FilterVoters 一致；没有限制返回空。
+func (rt *Runtime) VoterRuleText(guildID string) string {
+	var parts []string
+	if g := rt.Cfg.Guild(guildID); g != nil && g.Roles["verified"] != "" {
+		parts = append(parts, "已验证")
+	}
+	if d := rt.Cfg.VoteJoinDays(); d > 0 {
+		parts = append(parts, fmt.Sprintf("入服满%d天", d))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "只算" + strings.Join(parts, "、") + "的成员，本人不算。"
 }
 
 // FilterVoters 从 users 里去掉 exclude（目标本人、作者本人）和没有计票资格的人，返回剩下的人数。

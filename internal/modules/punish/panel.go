@@ -10,7 +10,7 @@ package punish
 // 别的操作都挪出了面板：
 //   - 撤销、改理由、提前解除、解封：处罚留痕区每条记录下面的按钮，/查记录 里也有（见 reason.go、records.go）；
 //   - 查记录、四字恢复、aff 补录：/查记录（四字恢复、aff 补录是查人时的按钮）；
-//   - 帖内禁言：右键用户「子区禁言/解除」（threads 模块）；
+//   - 帖内禁言：threads 模块的 thread_mute；
 //   - 申请封禁：现在没人有权限，面板不列，代码留着（能力表给了也只能走别的入口，目前没有）。
 //
 // 中层（中层可用名单里的组）和管理组用同一个面板：没有普通 timeout / warn 的人，提交时换成 mid_*，
@@ -23,6 +23,7 @@ package punish
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -59,9 +60,9 @@ var panelKinds = []string{"timeout", "warn", "kick", "ban"}
 
 // 表单「处罚种类」里封禁的几种：执行时都是 ban，只是公示、删消息不同。
 const (
-	kindBanDel1 = "ban_del1" // 封禁并删最近 1 天消息（要 3 位别的管理同意，见 approval.escalate）
+	kindBanDel1 = "ban_del1" // 封禁并删最近 1 天消息（要不要别的管理同意看 approval.escalate 的 ban_delete_messages）
 	kindBanDel7 = "ban_del7" // 封禁并删最近 7 天消息
-	// 踢出并删最近 1 天 / 7 天消息（和封禁的两档一样；要 3 位别的管理同意，见 approval.escalate 的 kick_delete_messages）：
+	// 踢出并删最近 1 天 / 7 天消息（和封禁的两档一样；要不要别的管理同意看 approval.escalate 的 kick_delete_messages）：
 	// Discord 的踢出不能删消息，做法是封禁（带删消息）后马上解封，人被移出、消息清掉、没有留下封禁（见 applyOne）。
 	kindKickDel1 = "kick_del1"
 	kindKickDel7 = "kick_del7"
@@ -98,12 +99,26 @@ var panelKindHint = map[string]string{
 	"timeout":    "填禁言时长；警告期留空就只禁言",
 	"warn":       "只记警告，不禁言；填警告期",
 	"kick":       "移出服务器，不封禁，对方可以重新加入",
-	kindKickDel1: "移出服务器并删最近 1 天消息，不封禁（要 3 位别的管理同意）",
-	kindKickDel7: "移出服务器并删最近 7 天消息，不封禁（要 3 位别的管理同意）",
+	kindKickDel1: "移出服务器并删最近 1 天消息，不封禁",
+	kindKickDel7: "移出服务器并删最近 7 天消息，不封禁",
 	"ban":        "永久封禁",
 	kindBanQuiet: "永久封禁，不发公示；处罚留痕区和记录照常留",
-	kindBanDel1:  "永久封禁并删最近 1 天消息（要 3 位别的管理同意）",
-	kindBanDel7:  "永久封禁并删最近 7 天消息（要 3 位别的管理同意）",
+	kindBanDel1:  "永久封禁并删最近 1 天消息",
+	kindBanDel7:  "永久封禁并删最近 7 天消息",
+}
+
+// deleteHints 带删消息的几种，配置里要别的管理同意时在说明后面写上人数。
+func deleteHints(ap *config.Approval) map[string]string {
+	out := map[string]string{}
+	for k, key := range map[string]string{
+		kindBanDel1: "ban_delete_messages", kindBanDel7: "ban_delete_messages",
+		kindKickDel1: "kick_delete_messages", kindKickDel7: "kick_delete_messages",
+	} {
+		if n, _ := ap.EscalateNeed(key); n > 0 {
+			out[k] = fmt.Sprintf("%s（要 %d 位别的管理同意）", panelKindHint[k], n)
+		}
+	}
+	return out
 }
 
 func kindLabel(k string) string {
@@ -333,6 +348,7 @@ func unifiedView(ctx context.Context, rt *core.Runtime, i *discordgo.Interaction
 			}
 			return *set
 		})
+	maps.Copy(v.hint, deleteHints(&rt.Cfg.Approval))
 	v.presets = visiblePresets(rt.Cfg, actor, func(a string) bool { ok, _ := rt.Policy.Limit(actor, a, chain); return ok },
 		rt.Cfg.FourWord.Enabled())
 	return v
@@ -453,7 +469,7 @@ func openPanelWith(ctx context.Context, rt *core.Runtime, sp *panelSpec, i *disc
 type panelView struct {
 	kinds   []string                 // 处罚种类（timeout / warn / ban），表单里封禁再分几种（formKinds）
 	maxDur  map[string]time.Duration // 时长上限（按种类），没有就是不限
-	hint    map[string]string        // 种类说明的替换（走中层的写上限）
+	hint    map[string]string        // 种类说明的替换（走中层的写上限，删消息的写要几位同意）
 	mid     map[string]bool          // 这些种类走中层（提交时换成 mid_*）
 	presets []config.PunishPreset    // 违规类型下拉里列哪些
 }

@@ -88,7 +88,7 @@ func lookOf(kind string) panelLook {
 	switch kind {
 	case kindHonorType:
 		return panelLook{Title: "🏅 荣誉身份组", Color: 0xF1C40F,
-			Desc: "表彰在社区长期付出的成员。拿到后永久保留：身份组丢了，或者退服再回来，都可以点「找回我的荣誉」直接领回。\n点「申请荣誉」选一个组，就能看到它的条件和你现在是否满足。"}
+			Desc: "表彰在社区长期付出的成员。拿到后永久保留：退服再回来等情况丢了，可以点「找回我的荣誉」直接领回；有的荣誉组被管理摘掉后不能自己找回。\n点「申请荣誉」选一个组，就能看到它的条件和你现在是否满足。"}
 	case kindZoneType:
 		return panelLook{Title: "🚪 分区通行", Color: 0x992D22,
 			Desc: "这些分区含敏感内容，进入即表示你已满 18 岁并愿意访问。\n点下面对应的按钮进入；已经进入的，再点一次就是离开。"}
@@ -216,7 +216,7 @@ func recordHonors(ctx context.Context, rt *core.Runtime, guildID, userID string,
 	}
 }
 
-// restorable 这个人能找回的荣誉组：有记录、没被撤销、现在还是荣誉组、身上没有。
+// restorable 这个人能找回的荣誉组：有记录、没被撤销、没被禁止领取、现在还是荣誉组、身上没有。
 func restorable(ctx context.Context, rt *core.Runtime, guildID string, m *discordgo.Member) ([]string, error) {
 	list, err := rt.Store.UserHonors(ctx, guildID, m.User.ID)
 	if err != nil {
@@ -227,7 +227,13 @@ func restorable(ctx context.Context, rt *core.Runtime, guildID string, m *discor
 		if r.Revoked() || slices.Contains(m.Roles, r.RoleID) || !rt.IsHonor(ctx, r.RoleID) {
 			continue
 		}
-		out = append(out, r.RoleID)
+		ban, err := rt.Store.ClaimBanOf(ctx, guildID, m.User.ID, r.RoleID)
+		if err != nil {
+			return nil, err
+		}
+		if ban == nil {
+			out = append(out, r.RoleID)
+		}
 	}
 	return out, nil
 }
@@ -235,13 +241,17 @@ func restorable(ctx context.Context, rt *core.Runtime, guildID string, m *discor
 // onHonorRestore 点了「找回我的荣誉」：列出能找回的组，每个一个按钮。
 func onHonorRestore(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate) {
 	ack(rt, i)
+	if why := honorAuditBeforeRestore(ctx, rt, i.GuildID); why != "" {
+		show(rt, i, why, nil, nil)
+		return
+	}
 	ids, err := restorable(ctx, rt, i.GuildID, i.Member)
 	if err != nil {
 		show(rt, i, "❌ 查记录失败，请稍后再试。", nil, nil)
 		return
 	}
 	if len(ids) == 0 {
-		show(rt, i, "ℹ️ 没有可以找回的荣誉身份组：你拿到过的荣誉组现在都在你身上，或者还没有拿到过。", nil, nil)
+		show(rt, i, "ℹ️ 没有可以找回的荣誉身份组：你拿到过的荣誉组现在都在你身上，或者还没有拿到过。被管理摘掉后不能自己找回的、被禁止领取的，要找管理处理。", nil, nil)
 		return
 	}
 	var btns []discordgo.MessageComponent
@@ -269,6 +279,10 @@ func onHonorRestoreDo(ctx context.Context, rt *core.Runtime, i *discordgo.Intera
 		show(rt, i, "⏸️ bot 现在暂停了写操作，请稍后再试。", nil, nil)
 		return
 	}
+	if why := honorAuditBeforeRestore(ctx, rt, i.GuildID); why != "" {
+		show(rt, i, why, nil, nil)
+		return
+	}
 	m, err := rt.Member(ctx, i.GuildID, i.Member.User.ID)
 	if err != nil || m == nil {
 		show(rt, i, "❌ 查不到你的成员信息，请稍后再试。", nil, nil)
@@ -276,7 +290,7 @@ func onHonorRestoreDo(ctx context.Context, rt *core.Runtime, i *discordgo.Intera
 	}
 	ids, err := restorable(ctx, rt, i.GuildID, m)
 	if err != nil || !slices.Contains(ids, roleID) {
-		show(rt, i, "ℹ️ <@&"+roleID+"> 现在不能找回（已经在你身上，或者没有记录、资格被撤销了）。", nil, nil)
+		show(rt, i, "ℹ️ <@&"+roleID+"> 现在不能找回（已经在你身上，或者没有记录、资格被撤销、被禁止领取了）。", nil, nil)
 		return
 	}
 	reason := core.AuditReason("找回荣誉身份组（永久记录） 本人 " + m.User.ID)

@@ -337,7 +337,9 @@ func ruleSummary(rule *config.RoleApply, name func(string) string) string {
 	}
 	if t := rule.Term; t != nil {
 		s := "任期"
-		if t.AskEvery > 0 {
+		if t.HandledBy != "" {
+			s = "留任由" + t.HandledBy + "询问"
+		} else if t.AskEvery > 0 {
 			s += "每 " + config.HumanDuration(t.AskEvery.D()) + " 问留任"
 		}
 		parts = append(parts, s)

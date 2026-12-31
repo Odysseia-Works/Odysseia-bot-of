@@ -38,7 +38,7 @@ const (
 	tpbCreatorLink = "post_link"                      // TPB 创作者审核表单里链接输入框的 ID
 
 	// legacyPanelNotice TPB 最早那版面板（self_role_apply_button）点开时的提示
-	legacyPanelNotice = "ℹ️ 这块申请面板是旧版的，可以找管理员换成新的。\n\n"
+	legacyPanelNotice = "ℹ️ 这是旧版申请面板，可以请管理员换成新面板。\n\n"
 
 	// allRolesMark 面板登记成这个，表示能申请全部配了 role_apply 的组（TPB 没限定范围的面板）。
 	allRolesMark = "*"

@@ -50,7 +50,7 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 				&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionUser, Name: "用户", Description: "可选：预先选好处罚对象"}),
 			sub("改理由", "改一条处罚的理由（公示里换成新理由，修改记录发 bot 监控频道）",
 				&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionInteger, Name: "编号", Description: "处罚编号（公示和查记录里有）", Required: true, MinValue: &minID}),
-			sub("改时长", "改禁言、警告的时长（填错时间时用，马上生效）",
+			sub("改时长", "改禁言、警告的时长（马上生效）",
 				&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionInteger, Name: "编号", Description: "处罚编号（公示和查记录里有）", Required: true, MinValue: &minID}),
 			sub("批量永封", "一次永久封禁多个人（最多 200 个）：贴用户 ID 名单，公示频道发汇总、子区里每人一条"),
 			sub("关门", "暂停服务器邀请并交由 Bot 自动续期托管",
@@ -63,20 +63,21 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 			chanGrantSub(),
 			forumRetagSub(),
 			{
-				Type: discordgo.ApplicationCommandOptionSubCommandGroup, Name: "身份组", Description: "给一批成员加或减身份组，先预览再执行",
+				Type: discordgo.ApplicationCommandOptionSubCommandGroup, Name: "身份组", Description: "批量加减、荣誉名单、禁止领取",
 				Options: []*discordgo.ApplicationCommandOption{
-					sub("批量操作", "给一批人加或减同一个身份组，确认前先看预览",
-						&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: "操作", Description: "加还是减", Required: true,
+					sub("批量操作", "预览并确认批量添加或移除身份组",
+						&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: "操作", Description: "添加或移除指定身份组", Required: true,
 							Choices: []*discordgo.ApplicationCommandOptionChoice{{Name: "添加", Value: opAdd}, {Name: "移除", Value: opRemove}}},
-						&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionRole, Name: "身份组", Description: "要加或减的身份组", Required: true},
-						strOpt("用户id列表", "用户 ID，用英文逗号隔开；去重后最多 200 个", true, maxInputLen),
+						&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionRole, Name: "身份组", Description: "需要添加或移除的身份组", Required: true},
+						strOpt("用户id列表", "用户 ID，以英文逗号分隔；最多 200 个去重 ID", true, maxInputLen),
 						&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: "荣誉资格", Description: "只在移除荣誉身份组时有用：默认保留（本人之后能找回）",
 							Choices: []*discordgo.ApplicationCommandOptionChoice{{Name: "保留", Value: honorKeep}, {Name: "撤销", Value: honorRevoke}}}),
-					sub("任务", "查看或取消批量任务，或把失败的人重新预览一次（只有你看得到）",
-						strOpt("任务id", "确认时给你的任务 ID；不填就看你最近一个", false, 36),
-						&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: "操作", Description: "不选就是看状态",
+					sub("任务", "私密查询、取消任务或预览重试失败项",
+						strOpt("任务id", "确认后生成的任务 ID；不填查询您最近的任务", false, 36),
+						&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: "操作", Description: "默认查询",
 							Choices: []*discordgo.ApplicationCommandOptionChoice{{Name: "状态", Value: "status"}, {Name: "取消", Value: "cancel"}, {Name: "重试失败", Value: "retry"}}}),
 					honorSub(),
+					claimBanSub(),
 				},
 			},
 		},
@@ -126,6 +127,8 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 		onBulkJob(ctx, rt, i, o.String("任务id"), o.String("操作"))
 	case "身份组 荣誉名单":
 		onHonor(ctx, rt, i, o.String("操作"), o.ID("身份组"), o.ID("用户"))
+	case "身份组 禁止领取":
+		onClaimBan(ctx, rt, i, o.String("操作"), o.ID("身份组"), o.ID("用户"), o.String("原因"))
 	default:
 		rt.ReplyEphemeral(i, "❌ 未知的管理指令。")
 	}

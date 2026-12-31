@@ -40,10 +40,10 @@ func roleProblem(ctx context.Context, rt *core.Runtime, guildID, roleID string) 
 		}
 	}
 	if role == nil {
-		return "绑定的身份组好像被删了，重新绑一个吧。"
+		return "绑定的身份组似乎已被删除，请重新绑定一个新的身份组。"
 	}
 	if reservedRole(ctx, rt, roleID) {
-		return fmt.Sprintf("❌ `%s` 是职务组，或者能力表、领取规则在用，不能拿来当参赛身份组。\n\n换一个专门用来装饰的身份组。", role.Name)
+		return fmt.Sprintf("❌ 身份组 `%s` 是职务组、能力表或领取规则里用到的身份组，不能用作参赛身份组。\n\n请选择一个专门的装饰身份组。", role.Name)
 	}
 	return roleProblemOf(role, roles, botRoles(ctx, rt, guildID))
 }
@@ -104,10 +104,10 @@ func botRoles(ctx context.Context, rt *core.Runtime, guildID string) []string {
 // roleProblemOf 纯函数版（便于测试）。botRoleIDs 为 nil 时不查层级（交给 Discord）。
 func roleProblemOf(role *discordgo.Role, all []*discordgo.Role, botRoleIDs []string) string {
 	if role.Permissions != 0 {
-		return fmt.Sprintf("❌ **这个身份组带权限**\n\n`%s` 包含权限，不能当参赛装饰组。\n\n为了安全，换一个**什么权限都没有**的身份组。", role.Name)
+		return fmt.Sprintf("❌ **身份组权限错误**\n\n身份组 `%s` 包含权限，不能用作参赛者装饰身份组。\n\n请选择一个**没有任何权限**的身份组以确保安全。", role.Name)
 	}
 	if role.Managed || role.ID == "" {
-		return fmt.Sprintf("❌ `%s` 归某个集成管，不能手动发。", role.Name)
+		return fmt.Sprintf("❌ 身份组 `%s` 由集成管理，不能手动发放。", role.Name)
 	}
 	if botRoleIDs == nil {
 		return ""
@@ -119,7 +119,7 @@ func roleProblemOf(role *discordgo.Role, all []*discordgo.Role, botRoleIDs []str
 		}
 	}
 	if top <= role.Position {
-		return fmt.Sprintf("❌ **层级不够**\n\nbot 的身份组不比 `%s` 高，管不了它。\n\n去服务器设置里把 bot 的身份组拖到 `%s` 上面。", role.Name, role.Name)
+		return fmt.Sprintf("❌ **身份组层级错误**\n\n我的身份组层级低于或等于 `%s`，无法管理此身份组。\n\n请在服务器设置中将我的身份组拖到 `%s` 之上。", role.Name, role.Name)
 	}
 	return ""
 }
@@ -147,30 +147,30 @@ func (m *Module) bindRole(ctx context.Context, rt *core.Runtime, i *discordgo.In
 		return
 	}
 	if _, err := st.UpdateChannel(ctx, c.ChannelID, func(c *Channel) { c.ParticipantRoleID = roleID }); err != nil {
-		editText(rt, i, "❌ 绑定身份组时出错了："+err.Error())
+		editText(rt, i, "❌ 绑定身份组时发生未知错误："+err.Error())
 		return
 	}
-	editText(rt, i, fmt.Sprintf("✅ **绑好了**\n\n这次比赛的参赛身份组是 **<@&%s>**。\n\n之后用 `/%s 比赛身份组` 管理发放。", roleID, CmdName))
+	editText(rt, i, fmt.Sprintf("✅ **绑定成功！**\n\n已将身份组 **<@&%s>** 绑定到本次比赛。\n\n现在您可以使用 `/%s 比赛身份组` 命令来管理身份组的发放。", roleID, CmdName))
 	rt.Log.Info("赛事绑定参赛身份组", "channel", c.ChannelID, "role", roleID, "by", userID(i))
 }
 
 // rolePanel 管理面板（TPB buildManagementPanel）。
 func rolePanel(c *Channel) (*discordgo.MessageEmbed, []discordgo.MessageComponent) {
-	color, mode, toggle := 0xF44336, "🔴 **关着**（要手动发）", "打开自动发放"
+	color, mode, toggle := 0xF44336, "🔴 **已禁用** (需要手动发放)", "启用自动发放"
 	if c.AutoGrantRole {
-		color, mode, toggle = 0x4CAF50, "🟢 **开着**（新投稿的人自动拿到）", "关掉自动发放"
+		color, mode, toggle = 0x4CAF50, "🟢 **已启用** (新投稿者将自动获得身份组)", "禁用自动发放"
 	}
 	r := c.ParticipantRoleID
-	e := &discordgo.MessageEmbed{Title: "🏆 参赛身份组", Color: color,
-		Description: fmt.Sprintf("给参赛的人发或收这次比赛的身份组。\n\n**绑定的身份组：** <@&%s>（`%s`）", r, r),
-		Fields:      []*discordgo.MessageEmbedField{{Name: "投稿后自动发放", Value: mode}},
-		Footer:      &discordgo.MessageEmbedFooter{Text: "用下面的按钮操作"}}
+	e := &discordgo.MessageEmbed{Title: "🏆 参赛者身份组管理面板", Color: color,
+		Description: fmt.Sprintf("管理比赛的专属身份组的发放和移除。\n\n**当前绑定身份组：** <@&%s> (`%s`)", r, r),
+		Fields:      []*discordgo.MessageEmbedField{{Name: "自动发放模式", Value: mode}},
+		Footer:      &discordgo.MessageEmbedFooter{Text: "请使用下方按钮进行操作"}}
 	return e, []discordgo.MessageComponent{
-		row(button("role_manage_grant_list_"+r, "挑人发放", discordgo.SuccessButton, false),
-			button("role_manage_revoke_list_"+r, "挑人收回", discordgo.DangerButton, false),
+		row(button("role_manage_grant_list_"+r, "手动发放", discordgo.SuccessButton, false),
+			button("role_manage_revoke_list_"+r, "手动移除", discordgo.DangerButton, false),
 			button("role_manage_toggle_auto_"+r, toggle, discordgo.SecondaryButton, false)),
-		row(button("role_manage_bulk_grant_guide_"+r, "人多怎么发", discordgo.PrimaryButton, false),
-			button("role_manage_list_all_"+r, "导出参赛名单", discordgo.SecondaryButton, false)),
+		row(button("role_manage_bulk_grant_guide_"+r, "批量发放指南", discordgo.PrimaryButton, false),
+			button("role_manage_list_all_"+r, "导出参赛者名单", discordgo.SecondaryButton, false)),
 	}
 }
 
@@ -199,7 +199,7 @@ func (m *Module) roleChannel(ctx context.Context, rt *core.Runtime, i *discordgo
 		return nil
 	}
 	if c.ParticipantRoleID == "" {
-		fail(fmt.Sprintf("❌ 这次比赛还没绑参赛身份组，先用 `/%s 绑定身份组` 绑一个。", CmdName))
+		fail(fmt.Sprintf("❌ 此比赛尚未绑定参赛者身份组。请先使用 `/%s 绑定身份组` 进行绑定。", CmdName))
 		return nil
 	}
 	return c
@@ -215,7 +215,7 @@ func (m *Module) openRolePanel(ctx context.Context, rt *core.Runtime, i *discord
 	if _, err := rt.S.State.Role(i.GuildID, c.ParticipantRoleID); err != nil {
 		if roles, err := rt.S.GuildRoles(i.GuildID, discordgo.WithContext(ctx)); err == nil &&
 			!slices.ContainsFunc(roles, func(r *discordgo.Role) bool { return r.ID == c.ParticipantRoleID }) {
-			editText(rt, i, "❌ 绑定的身份组好像被删了，重新绑一个吧。")
+			editText(rt, i, "❌ 绑定的身份组似乎已被删除，请重新绑定一个新的身份组。")
 			return
 		}
 	}
@@ -234,7 +234,7 @@ func (m *Module) onRolePanel(ctx context.Context, rt *core.Runtime, i *discordgo
 		deferUpdate(rt, i)
 		c, err := m.store(rt).UpdateChannel(ctx, c.ChannelID, func(c *Channel) { c.AutoGrantRole = !c.AutoGrantRole })
 		if err != nil || c == nil {
-			followup(rt, i, "❌ 没存上。", nil, nil, true)
+			followup(rt, i, "❌ 保存失败。", nil, nil, true)
 			return
 		}
 		e, comps := rolePanel(c)
@@ -254,22 +254,22 @@ func (m *Module) onRolePanel(ctx context.Context, rt *core.Runtime, i *discordgo
 }
 
 func bulkGuide() *discordgo.MessageEmbed {
-	return &discordgo.MessageEmbed{Title: "🏆 人多时怎么发身份组", Color: 0x5865F2,
-		Description: "怕点错，这里没有「一键全发」。人多的时候可以用下面两种办法：\n---",
+	return &discordgo.MessageEmbed{Title: "🏆 批量发放身份组指南", Color: 0x5865F2,
+		Description: "为了防止误操作，我们移除了“一键发放”功能。您可以通过以下两种推荐的方法来安全地批量发放身份组：\n---",
 		Fields: []*discordgo.MessageEmbedField{
-			{Name: "办法一：在面板上一页页挑", Value: "1. 点面板上的 **`挑人发放`**。\n" +
-				"2. 会列出还没有这个身份组的参赛者（第一页）。\n" +
-				"3. 在下拉框里把这一页要发的人都勾上（能多选）。\n" +
-				"4. 点 **`确认发放`**。\n" +
-				"5. **不止一页的话**，点 **`下一页`**，重复 3、4 步，直到发完。\n\n" +
-				"**好处**：每一步都看得见，不用别的权限或 bot。"},
-			{Name: "办法二：导出名单后批量加（推荐）", Value: "人特别多时一页页翻太累，可以这样：\n\n" +
-				"1. 点面板上的 **`导出参赛名单`**，拿到所有参赛者的用户 ID。\n" +
-				"2. 把这些 ID 复制下来。\n" +
-				"3. 用服务器里批量加身份组的指令（例如 `/管理 身份组 批量操作`）一次加上。\n" +
-				"**好处**：最快，参赛的人越多越省事。"},
+			{Name: "方法一：使用本机器人的手动发放功能", Value: "1. 在管理面板上，点击 **`手动发放`** 按钮。\n" +
+				"2. 机器人会列出**第一页**尚未拥有身份组的参赛者。\n" +
+				"3. 点击下方的**下拉菜单**，选择本页所有您想发放身份组的用户（可以多选）。\n" +
+				"4. 点击 **`确认发放`** 按钮。\n" +
+				"5. **如果参与者多于一页**，请点击 **`下一页`** 按钮，然后重复第 3 和第 4 步，直到完成所有页面的发放。\n\n" +
+				"**优点**：安全可控，无需任何额外权限或机器人。"},
+			{Name: "方法二：使用专业的管理机器人（推荐）", Value: "如果参赛人数非常多，手动分页会很繁琐。更高效的方法是：\n\n" +
+				"1. 在管理面板上，点击 **`导出参赛者名单`** 按钮，获取所有参赛者的用户ID。\n" +
+				"2. 复制这些用户ID。\n" +
+				"3. 使用服务器中的批量添加身份组命令（例如 `/管理 身份组 批量操作`）。\n" +
+				"**优点**：效率最高，尤其适合参赛人数众多的情况。"},
 		},
-		Footer: &discordgo.MessageEmbedFooter{Text: "这里只是说明，不会执行任何操作。"}}
+		Footer: &discordgo.MessageEmbedFooter{Text: "这是一个操作指南，点击此处的按钮不会执行任何实际操作。"}}
 }
 
 // participants 有效投稿的投稿人（去重，按投稿顺序），还在服务器里的。
@@ -312,7 +312,7 @@ func (m *Module) listParticipants(ctx context.Context, rt *core.Runtime, i *disc
 		return
 	}
 	if len(mems) == 0 {
-		editText(rt, i, "🤔 还没有有效的参赛者。")
+		editText(rt, i, "🤔 没有任何有效的参赛者。")
 		return
 	}
 	lines := make([]string, len(mems))
@@ -325,11 +325,11 @@ func (m *Module) listParticipants(ctx context.Context, rt *core.Runtime, i *disc
 		if ch, err := rt.Channel(ctx, c.ChannelID); err == nil && ch != nil {
 			name = ch.Name
 		}
-		edit(rt, i, "", []*discordgo.MessageEmbed{{Title: cut("🏆 "+name+" · 参赛名单（只有你看得到）", 256), Description: text, Color: colorDisplay,
-			Footer: &discordgo.MessageEmbedFooter{Text: fmt.Sprintf("%d 人", len(mems))}, Timestamp: nowStamp()}}, nil)
+		edit(rt, i, "", []*discordgo.MessageEmbed{{Title: cut("🏆 "+name+" - 参赛者名单 (私密)", 256), Description: text, Color: colorDisplay,
+			Footer: &discordgo.MessageEmbedFooter{Text: fmt.Sprintf("共 %d 人 | 此消息仅您可见", len(mems))}, Timestamp: nowStamp()}}, nil)
 		return
 	}
-	content := fmt.Sprintf("✅ 名单太长（%d 人），放在文本文件里了。只有你看得到。", len(mems))
+	content := fmt.Sprintf("✅ 参赛者名单过长（共 %d 人），已为您生成文本文件。此消息仅您可见。", len(mems))
 	if _, err := rt.S.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{Content: &content, AllowedMentions: noMentions,
 		Files: []*discordgo.File{{Name: "participants-" + c.ChannelID + ".txt", ContentType: "text/plain", Reader: strings.NewReader(text)}}}); err != nil {
 		rt.Log.Warn("赛事导出参赛者名单失败", "err", err)
@@ -382,9 +382,9 @@ func (m *Module) startPick(ctx context.Context, rt *core.Runtime, i *discordgo.I
 	}
 	if len(targets) == 0 {
 		if mode == "grant" {
-			editText(rt, i, "✅ 大家都已经有这个身份组了。")
+			editText(rt, i, "✅ 所有人都已有该身份组。")
 		} else {
-			editText(rt, i, "✅ 没有人有这个身份组。")
+			editText(rt, i, "✅ 没人有该身份组。")
 		}
 		return
 	}
@@ -408,23 +408,23 @@ func pickView(ps *pickState, mode, ch string) (*discordgo.MessageEmbed, []discor
 		lines[k] = fmt.Sprintf("%s%d. %s", mark, p.Start+k+1, userTag(mem.User))
 		opts[k] = discordgo.SelectMenuOption{Label: cut(userTag(mem.User), 100), Value: mem.User.ID, Default: ps.selected[mem.User.ID]}
 	}
-	title, color, verb, st := "挑人发放身份组", 0x57F287, "发放", discordgo.SuccessButton
+	title, color, verb, st := "手动发放身份组", 0x57F287, "发放", discordgo.SuccessButton
 	if mode == "revoke" {
-		title, color, verb, st = "挑人收回身份组", 0xED4245, "收回", discordgo.DangerButton
+		title, color, verb, st = "手动移除身份组", 0xED4245, "移除", discordgo.DangerButton
 	}
 	desc := joinLines(lines)
 	if desc == "" {
-		desc = "这一页没有人"
+		desc = "本页无数据"
 	}
 	minV := 0
 	e := &discordgo.MessageEmbed{Title: title, Description: desc, Color: color,
-		Footer: &discordgo.MessageEmbedFooter{Text: fmt.Sprintf("选了 %d 人 · 第 %d / %d 页", len(ps.selected), p.Page, p.TotalPages)}}
+		Footer: &discordgo.MessageEmbedFooter{Text: fmt.Sprintf("已选择: %d 人 | 第 %d / %d 页", len(ps.selected), p.Page, p.TotalPages)}}
 	return e, []discordgo.MessageComponent{
-		row(discordgo.SelectMenu{CustomID: pickID(mode, ch, "sel"), Placeholder: "勾选这一页的人（可多选）…", MinValues: &minV,
+		row(discordgo.SelectMenu{CustomID: pickID(mode, ch, "sel"), Placeholder: "在本页选择用户 (可多选)...", MinValues: &minV,
 			MaxValues: len(opts), Options: opts}),
 		row(button(pickID(mode, ch, "prev"), "◀️ 上一页", discordgo.PrimaryButton, p.Page <= 1),
 			button(pickID(mode, ch, "next"), "下一页 ▶️", discordgo.PrimaryButton, p.Page >= p.TotalPages),
-			button(pickID(mode, ch, "ok"), fmt.Sprintf("确认%s（%d）", verb, len(ps.selected)), st, len(ps.selected) == 0)),
+			button(pickID(mode, ch, "ok"), fmt.Sprintf("确认%s (%d)", verb, len(ps.selected)), st, len(ps.selected) == 0)),
 	}
 }
 
@@ -440,7 +440,7 @@ func (m *Module) onPick(ctx context.Context, rt *core.Runtime, i *discordgo.Inte
 	ps, _ := v.(*pickState)
 	if !ok || ps == nil || time.Since(ps.at) > pickTTL {
 		m.picks.Delete(key)
-		updateMsg(rt, i, "⚠️ 超时了，重新打开面板吧。", nil)
+		updateMsg(rt, i, "⚠️ 操作已超时，请重新打开面板。", nil)
 		return
 	}
 	ps.mu.Lock()
@@ -478,7 +478,7 @@ func (m *Module) applyPick(ctx context.Context, rt *core.Runtime, i *discordgo.I
 	// 重新查权限（勾选期间可能被撤了），并确认身份组仍然安全
 	c, err := m.store(rt).Channel(ctx, ch)
 	if err != nil || c == nil || c.ParticipantRoleID == "" {
-		editText(rt, i, "❌ 找不到绑定的身份组了。")
+		editText(rt, i, "❌ 找不到绑定的身份组。")
 		return
 	}
 	settings, _ := m.store(rt).Settings(ctx, i.GuildID)
@@ -511,6 +511,6 @@ func (m *Module) applyPick(ctx context.Context, rt *core.Runtime, i *discordgo.I
 		}
 		okN++
 	}
-	editText(rt, i, "✅ **做完了**\n成功 "+strconv.Itoa(okN)+" 人，失败 "+strconv.Itoa(fail)+" 人")
+	editText(rt, i, "✅ **操作完成**\n成功: "+strconv.Itoa(okN)+" 人\n失败: "+strconv.Itoa(fail)+" 人")
 	rt.Log.Info("赛事参赛身份组手动操作", "mode", mode, "channel", ch, "ok", okN, "fail", fail, "by", userID(i))
 }

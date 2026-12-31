@@ -47,13 +47,13 @@ func IsTopLink(msg *discordgo.Message, self string, authors map[string]bool) boo
 func TopLinkMessage(guildID, threadID string) *discordgo.MessageSend {
 	return &discordgo.MessageSend{
 		Embeds: []*discordgo.MessageEmbed{{
-			Title:       "🚀 回到顶部",
-			Description: "帖子太长翻不动？点下面的按钮直接跳到第一楼。",
+			Title:       "🚀 一键回到顶部",
+			Description: "点击下方按钮即可瞬间传送到顶部。",
 			Color:       0x3498db,
 			Footer:      &discordgo.MessageEmbedFooter{Text: TopLinkMarker},
 		}},
 		Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-			discordgo.Button{Style: discordgo.LinkButton, Label: "跳到第一楼", URL: TopLinkURL(guildID, threadID)},
+			discordgo.Button{Style: discordgo.LinkButton, Label: "回到帖子顶部", URL: TopLinkURL(guildID, threadID)},
 		}}},
 		AllowedMentions: &discordgo.MessageAllowedMentions{},
 	}

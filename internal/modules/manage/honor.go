@@ -34,8 +34,8 @@ func honorSub() *discordgo.ApplicationCommandOption {
 		&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: "操作", Description: "默认查看",
 			Choices: []*discordgo.ApplicationCommandOptionChoice{{Name: "查看", Value: honorList}, {Name: "加入名单", Value: honorAdd}, {Name: "移出名单", Value: honorRemove},
 				{Name: "查某人的荣誉记录", Value: honorUserList}, {Name: "撤销某人的资格", Value: honorUserRevoke}, {Name: "恢复某人的资格", Value: honorUserRestore}}},
-		&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionRole, Name: "身份组", Description: "加入或移出名单、撤销或恢复资格的身份组"},
-		&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionUser, Name: "用户", Description: "查记录、撤销或恢复资格的成员"})
+		&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionRole, Name: "身份组", Description: "荣誉组"},
+		&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionUser, Name: "用户", Description: "成员"})
 }
 
 func honorListText(ids []string) string {

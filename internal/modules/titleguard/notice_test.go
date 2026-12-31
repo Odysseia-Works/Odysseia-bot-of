@@ -26,7 +26,7 @@ func TestNoticeOffersAIReview(t *testing.T) {
 	in := baseNotice()
 	in.LLMReason = "建案时由 AI 定性"
 	c := buildNoticeContent(in)
-	if !strings.Contains(c.Description, "觉得判断错了的话，可以点「申请复核」，让 AI 再看一遍。") {
+	if !strings.Contains(c.Description, "如果认为判定有误，可以点击复核按钮调用 LLM 再次复核。") {
 		t.Errorf("应提示可调用 LLM 复核：%s", c.Description)
 	}
 	if findButton(c, "申请复核") == nil {
@@ -47,7 +47,7 @@ func TestNoticeAfterAIReviewSwitchesToHuman(t *testing.T) {
 	in := baseNotice()
 	in.Review = &noticeReview{Upheld: true, Reason: "维持原判"}
 	c := buildNoticeContent(in)
-	if strings.Contains(c.Description, "让 AI 再看一遍") {
+	if strings.Contains(c.Description, "调用 LLM 再次复核") {
 		t.Error("复核用过后不该再提示 LLM 复核")
 	}
 	if !strings.Contains(c.Footer, "人工复核") || findButton(c, "申请人工复核") == nil {
@@ -60,10 +60,10 @@ func TestNoticeAIReviewRunning(t *testing.T) {
 	used := true
 	in.AIReviewUsed = &used
 	c := buildNoticeContent(in)
-	if strings.Contains(c.Description, "让 AI 再看一遍") {
+	if strings.Contains(c.Description, "调用 LLM 再次复核") {
 		t.Error("复核进行中不该再提示 LLM 复核")
 	}
-	if !strings.Contains(c.Footer, "AI 正在复核") {
+	if !strings.Contains(c.Footer, "AI 复核正在处理中") {
 		t.Errorf("页脚不对：%s", c.Footer)
 	}
 	if b := findButton(c, "AI 复核进行中"); b == nil || !b.Disabled {

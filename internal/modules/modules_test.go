@@ -23,7 +23,7 @@ func allCommands() []*discordgo.ApplicationCommand {
 	return out
 }
 
-// 入口收拢后的指令清单（含归档 bot 的 /归档 /归档查看 /子区清理）：斜杠、用户右键 2 条、消息右键 6 条（Discord 上限 100 / 15 / 15；右键以前是 5）。
+// 入口收拢后的指令清单（含归档 bot 的 /归档 /归档查看）：斜杠、用户右键 1 条、消息右键 6 条（Discord 上限 100 / 15 / 15）。
 func TestCommandCounts(t *testing.T) {
 	var slash, user, msg []string
 	for _, c := range allCommands() {
@@ -36,9 +36,9 @@ func TestCommandCounts(t *testing.T) {
 			slash = append(slash, c.Name)
 		}
 	}
-	wantSlash := []string{"bot", "查记录", "解封", "职务", "领取面板", "自助身份组申请-查询我的活跃度", "自助管理", "嵌入恢复", "冲水", "帖子", "改频道名", "回到顶部", "管理", "创作者审核", "投票", "机器人消息", "数据统计", "验证", "分服受控邀请", "总结", "搬石公投", "中层", "中层配置", "归档", "归档查看", "子区清理", "赛事", "查看赛事稿件",
-		"论坛标题", "分管轮替", "呼唤蛙人", "募选管理", "标题规范", "答疑组禁言"} // 答疑组永封目前不注册
-	wantUser := []string{"处罚", "子区禁言/解除"}
+	wantSlash := []string{"bot", "查记录", "解封", "职务", "领取面板", "自助身份组申请-查询我的活跃度", "嵌入恢复", "冲水", "帖子", "改频道名", "回到顶部", "管理", "创作者审核", "投票", "机器人消息", "数据统计", "分服受控邀请", "总结", "搬石公投", "中层", "中层配置", "归档", "归档查看", "赛事", "查看赛事稿件",
+		"论坛标题", "分管轮替", "呼唤蛙人", "募选管理", "标题规范"}
+	wantUser := []string{"处罚"}
 	wantMsg := []string{"删除消息", "标注/取消标注", backtop.MenuName, "处罚这条消息的作者", "搬石公投", botmsg.MenuEdit}
 	for _, c := range []struct {
 		what      string

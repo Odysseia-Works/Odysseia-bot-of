@@ -40,7 +40,7 @@ sudo -u odysseia-build git clone <仓库地址> /opt/odysseia-bot/src
 
 # 3. 配置、systemd 单元、更新脚本
 sudo install -m 640 -o root -g odysseia-bot /opt/odysseia-bot/src/config/config.example.yaml /etc/odysseia-bot/config.yaml
-sudo nano /etc/odysseia-bot/config.yaml   # 换成自己服务器的 ID；题库文件（verify.questions_file）放在同一目录
+sudo nano /etc/odysseia-bot/config.yaml   # 换成自己服务器的 ID
 sudo install -m 600 -o root -g root /dev/null /etc/odysseia-bot/env   # 其他密钥（可以先空着）
 sudo install -m 644 -o root -g root /opt/odysseia-bot/src/deploy/odysseia-bot.service /opt/odysseia-bot/src/deploy/odysseia-bot@.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable odysseia-bot
@@ -75,7 +75,7 @@ sudo odysseia-bot-update --sync-config  # 线上配置和仓库不一致时，�
 新程序照样会对线上配置跑 `-check`，没过就不替换。
 
 更新前会把所有 `*.db` 用 `sqlite3 .backup` 备份到 `/var/backups/odysseia-bot/`（目录 700、文件 600），
-备份失败就中止更新。每个库留最近 30 份。
+备份失败就中止更新。这些备份没有加密，每个库只留最近 3 份；更早的用第四节加密的定时备份。
 
 ## 三、告警和心跳
 
@@ -85,6 +85,8 @@ sudo odysseia-bot-update --sync-config  # 线上配置和仓库不一致时，�
 - 网关连续断开 10 分钟，bot 自己退出，由 systemd 拉起。
 - bot 每次非正常退出（`ExecStopPost`），以及 10 分钟内起不来 5 次被 systemd 停下（`OnFailure`），都往告警 webhook 发消息。
   备份失败也走同一个 webhook。
+- webhook 发不出去会重试几次；还不行就改走备用通道 `ALERT_FALLBACK_URL`（可选）。在 healthchecks.io 另建一个检查
+  （不要和心跳共用，周期设到最长），把它的 ping 网址填进来，由它发邮件。
 
 bot token 走 systemd 凭据（`LoadCredential=`）：token 不在进程初始环境里，`/proc/<pid>/environ` 读不到。
 凭据文件（`/etc/odysseia-bot/discord_token`、实例的 `instances/<名字>.token`）不存在时单元起不来，用 `set-token.sh` 填。
@@ -96,10 +98,10 @@ sudo install -m 755 -o root -g root set-alert.sh /usr/local/sbin/odysseia-bot-se
 sudo install -m 644 -o root -g root odysseia-bot.service odysseia-bot@.service odysseia-bot-alert@.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl restart odysseia-bot && sleep 10 && systemctl is-active odysseia-bot   # 实例：sudo systemctl restart odysseia-bot@archive
-sudo odysseia-bot-set-alert   # 粘贴告警 webhook 网址（建一个只有管理看得到的频道的 webhook）和心跳网址，会发一条测试消息
+sudo odysseia-bot-set-alert   # 粘贴告警 webhook 网址（建一个只有管理看得到的频道的 webhook）、备用网址和心跳网址，会发一条测试消息
 ```
 
-webhook 网址只存在 `/etc/odysseia-bot/alert.env`（root，600），bot 进程拿不到。
+webhook 网址和备用网址只存在 `/etc/odysseia-bot/alert.env`（root，600），bot 进程拿不到。
 
 ## 四、定时备份
 

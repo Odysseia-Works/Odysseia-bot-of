@@ -84,15 +84,15 @@ func TestCheckApplicant(t *testing.T) {
 		edit func(a *applicant)
 		want string
 	}{
-		{"不在服务器", func(a *applicant) { a.InGuild = false }, "没能读到"},
+		{"不在服务器", func(a *applicant) { a.InGuild = false }, "无法读取"},
 		{"Bot", func(a *applicant) { a.IsBot = true }, "Bot 账号"},
-		{"已有身份组", func(a *applicant) { a.Roles = []string{"frog"} }, "已经有这个身份组"},
-		{"本轮申请过", func(a *applicant) { a.Applied = true }, "这一轮已经申请成功"},
-		{"没有入服时间", func(a *applicant) { a.JoinedAt = time.Time{} }, "查不到你的入服时间"},
-		{"入服天数不够", func(a *applicant) { a.JoinedAt = now.Add(-10 * 24 * time.Hour) }, "不满 30 天"},
+		{"已有身份组", func(a *applicant) { a.Roles = []string{"frog"} }, "已经拥有"},
+		{"本轮申请过", func(a *applicant) { a.Applied = true }, "本轮申请成功"},
+		{"没有入服时间", func(a *applicant) { a.JoinedAt = time.Time{} }, "无法确认你的入服时间"},
+		{"入服天数不够", func(a *applicant) { a.JoinedAt = now.Add(-10 * 24 * time.Hour) }, "尚未达到 30 天"},
 		{"冲突身份组", func(a *applicant) { a.Roles = []string{"y"} }, "<@&y>"},
 		{"满了", func(a *applicant) { a.Current = 3 }, msgFull},
-		{"bot 发不了", func(a *applicant) { a.BotCanAdd = false }, "bot 现在发不了"},
+		{"bot 发不了", func(a *applicant) { a.BotCanAdd = false }, "机器人目前无法授予"},
 	}
 	for _, cs := range cases {
 		a := ok
@@ -148,7 +148,7 @@ func TestRecruitMessage(t *testing.T) {
 	r := &Round{ID: 3}
 	m := recruitMessage(c, r, 3, "", []string{"a`b", "老八"})
 	d := m.Embeds[0].Description
-	if !strings.Contains(d, "**3/5**｜还剩名额：**2**") || !strings.Contains(d, "`aˋb`、`老八`") || !strings.Contains(d, "（不限制）") {
+	if !strings.Contains(d, "**3/5**｜剩余名额：**2**") || !strings.Contains(d, "`aˋb`、`老八`") || !strings.Contains(d, "（不限制）") {
 		t.Errorf("招募内容：%s", d)
 	}
 	if len(m.AllowedMentions.Parse) != 0 || m.Content != "" {
@@ -158,7 +158,7 @@ func TestRecruitMessage(t *testing.T) {
 		t.Errorf("按钮：%+v", b)
 	}
 	full := recruitMessage(c, r, 5, "", nil)
-	if b := buttonsOf(full)[0]; !b.Disabled || b.Label != "招募已结束" || !strings.Contains(full.Embeds[0].Description, "这轮招募结束了：名额已满。") {
+	if b := buttonsOf(full)[0]; !b.Disabled || b.Label != "招募已结束" || !strings.Contains(full.Embeds[0].Description, "本轮招募已结束：名额已满。") {
 		t.Errorf("招满关闭：%+v %s", b, full.Embeds[0].Description)
 	}
 	manual := recruitMessage(c, r, 1, "管理员手动结束", nil)
@@ -190,8 +190,8 @@ func TestReadableDM(t *testing.T) {
 			return "蛙人"
 		}
 		return ""
-	}, func(string) string { return "" }, func(id string) string { return "闲聊区" })
-	if got != "@蛙人 @2 @3 #闲聊区" {
+	}, func(string) string { return "" }, func(id string) string { return "化粪池" })
+	if got != "@蛙人 @2 @3 #化粪池" {
 		t.Errorf("得到 %q", got)
 	}
 }

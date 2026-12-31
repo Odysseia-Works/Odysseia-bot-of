@@ -124,39 +124,8 @@ func slowmodeText(sec int) string {
 
 func boolp(b bool) *bool { return &b }
 
-// isSelf 是不是从帖主自助菜单发起的（结果用帖主看得懂的说法）。
-func isSelf(a *core.Action) bool { return a.Extra["selfmanage"] == "1" }
-
-// postNotice 帖主自助操作后在帖子里发一条公告。只有自助菜单发起的才发；失败不影响结果。
-func postNotice(rt *core.Runtime, a *core.Action, text string) {
-	if !isSelf(a) || rt == nil || rt.S == nil {
-		return
-	}
-	if _, err := rt.S.ChannelMessageSendComplex(a.ChannelID, &discordgo.MessageSend{
-		Content: text, AllowedMentions: &discordgo.MessageAllowedMentions{},
-	}); err != nil {
-		rt.Log.Warn("发帖内公告失败", "channel", a.ChannelID, "err", err)
-	}
-}
-
-// 慢速模式选项（Discord 自带的那几档）。
-var slowmodeOptions = []struct {
-	Label string
-	Sec   int
-}{
-	{"关闭", 0}, {"5秒", 5}, {"10秒", 10}, {"15秒", 15}, {"30秒", 30}, {"1分钟", 60}, {"2分钟", 120},
-	{"5分钟", 300}, {"10分钟", 600}, {"15分钟", 900}, {"30分钟", 1800}, {"1小时", 3600}, {"2小时", 7200}, {"6小时", 21600},
-}
-
-// slowmodeLabel 秒数对应的选项名，不在选项里就用 slowmodeText。
-func slowmodeLabel(sec int) string {
-	for _, o := range slowmodeOptions {
-		if o.Sec == sec {
-			return o.Label
-		}
-	}
-	return slowmodeText(sec)
-}
+// isSelf 是不是帖主自助发起的（这个版本没有）。
+func isSelf(*core.Action) bool { return false }
 
 func (h threadHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Action) (string, error) {
 	id := a.ChannelID
@@ -170,16 +139,14 @@ func (h threadHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Ac
 		if archive {
 			edit.Archived = boolp(true)
 		}
-		// 公告要在归档前发，归档后再发消息会把帖子重新打开
-		postNotice(rt, a, fmt.Sprintf("🔒 **帖子锁上了**\n\n<@%s> · <t:%d:f>", a.ActorID, time.Now().Unix()))
-		// /帖子 锁定：在帖子里公示理由和是谁锁的（帖主自助菜单走上面的 postNotice）
+		// /帖子 锁定：在帖子里公示理由和是谁锁的。要在归档前发，归档后再发消息会把帖子重新打开
 		noticeErr := postThreadOpNotice(ctx, rt, a, id)
 		if _, err := editChannel(ctx, rt, a, id, edit); err != nil {
 			return "", friendly(err)
 		}
 		res := "帖子已锁定"
 		if archive {
-			res = "帖子锁上并归档了"
+			res = "子区已锁定并归档"
 		}
 		if noticeErr != nil {
 			res += "，但帖子里的公示没发出去：" + friendly(noticeErr).Error()
@@ -208,9 +175,6 @@ func (h threadHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Ac
 		if _, err := rt.S.ChannelDelete(id, opts...); err != nil {
 			return "", friendly(err)
 		}
-		if isSelf(a) {
-			return "帖子删掉了", nil
-		}
 		return "帖子已删除", nil
 	case "slowmode":
 		n, err := strconv.Atoi(a.Extra["seconds"])
@@ -220,14 +184,8 @@ func (h threadHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Ac
 		if _, err := editChannel(ctx, rt, a, id, &discordgo.ChannelEdit{RateLimitPerUser: &n}); err != nil {
 			return "", friendly(err)
 		}
-		now := time.Now().Unix()
 		if n == 0 {
-			postNotice(rt, a, fmt.Sprintf("⏱️ **慢速模式关了**\n\n<@%s> · <t:%d:f>", a.ActorID, now))
-			return "已关闭慢速模式", nil
-		}
-		postNotice(rt, a, fmt.Sprintf("⏱️ **慢速模式：%s**\n\n<@%s> · <t:%d:f>", slowmodeLabel(n), a.ActorID, now))
-		if isSelf(a) {
-			return fmt.Sprintf("慢速模式改成了 %s", slowmodeLabel(n)), nil
+			return "慢速已关闭", nil
 		}
 		return fmt.Sprintf("已开启慢速：每人每 %s一条", slowmodeText(n)), nil
 	case "thread_rename":
@@ -237,11 +195,6 @@ func (h threadHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Ac
 		}
 		if err := renameChannel(ctx, rt, a, id, name); err != nil {
 			return "", err
-		}
-		postNotice(rt, a, fmt.Sprintf("📝 **帖子改了标题**\n\n**原来：** %s\n**现在：** %s\n\n<@%s> · <t:%d:f>",
-			a.Extra["old"], name, a.ActorID, time.Now().Unix()))
-		if isSelf(a) {
-			return fmt.Sprintf("标题改成了 **%s**", name), nil
 		}
 		return fmt.Sprintf("帖子已改名为「%s」", name), nil
 	case "thread_kick":
@@ -306,7 +259,7 @@ func execThreadMute(ctx context.Context, rt *core.Runtime, a *core.Action) (stri
 			return fmt.Sprintf("<@%s> 在这个帖子里本来就没有被禁言（该成员未被禁言）", uid), nil
 		}
 		rt.DM(uid, fmt.Sprintf("你在 <#%s> 的帖内禁言已解除。操作编号 %s。", th, a.ID))
-		return fmt.Sprintf("已解除 <@%s> 的子区禁言", uid), nil
+		return fmt.Sprintf("<@%s> 可以在这个帖子里发言了", uid), nil
 	}
 	if a.Duration <= 0 {
 		return "", errors.New("时长不对")
@@ -321,7 +274,7 @@ func execThreadMute(ctx context.Context, rt *core.Runtime, a *core.Action) (stri
 	mutes.set(th, uid, muteEntry{Until: until, ActionID: a.ID})
 	rt.DM(uid, fmt.Sprintf("你在 <#%s> 被帖内禁言 %s（到 <t:%d:f>），期间你在这个帖子里发的消息会被自动删除。操作编号 %s。",
 		th, config.HumanDuration(a.Duration), until.Unix(), a.ID))
-	return fmt.Sprintf("已在子区禁言 <@%s> 持续 %s（到 <t:%d:f>）", uid, config.HumanDuration(a.Duration), until.Unix()), nil
+	return fmt.Sprintf("<@%s> 在这个帖子里禁言 %s，到 <t:%d:f>", uid, config.HumanDuration(a.Duration), until.Unix()), nil
 }
 
 // ======== /帖子 子命令 ========

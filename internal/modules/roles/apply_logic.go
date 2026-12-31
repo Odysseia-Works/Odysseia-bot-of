@@ -53,10 +53,10 @@ func decide(t tally, rule config.RoleApply) string {
 // voterProblem 判断这个人能不能给这个申请投票，能投返回空串。
 func voterProblem(rule *config.RoleApply, voter policy.Subject, applicantID string) string {
 	if rule == nil || rule.Approval != config.ApplyVote {
-		return "❌ 找不到这份申请对应的规则。"
+		return "❌ 找不到该申请的配置信息。"
 	}
 	if voter.UserID == applicantID {
-		return "❌ 不能给自己的申请投票哦。"
+		return "❌ 不能给自己的申请投票。"
 	}
 	if slices.Contains(rule.Voters, voter.UserID) {
 		return ""
@@ -66,7 +66,7 @@ func voterProblem(rule *config.RoleApply, voter policy.Subject, applicantID stri
 			return ""
 		}
 	}
-	return "❌ 你不在这份申请的投票人范围里。"
+	return "❌ 您没有权限参与此投票。"
 }
 
 // applyGuard 防止绕过申请流程直接领取：配了 role_apply 的组，只有申请流程组出来的操作才能领。
@@ -95,7 +95,7 @@ func applyGuard(rule *config.RoleApply, a *core.Action) string {
 func appStatusText(status string) string {
 	switch status {
 	case store.AppPending:
-		return "🗳️ 投票中"
+		return "🗳️ 投票中..."
 	case store.AppApproved:
 		return "✅ 已批准"
 	case store.AppRejected:
@@ -105,7 +105,7 @@ func appStatusText(status string) string {
 	case store.AppWithdrawn:
 		return "🚫 已撤回"
 	case store.AppFailed:
-		return "⚠️ 通过了，但身份组没发出去"
+		return "⚠️ 通过但发放失败"
 	}
 	return status
 }
@@ -139,12 +139,12 @@ func (r review) embed() *discordgo.MessageEmbed {
 	if name == "" {
 		name = "<@&" + a.RoleID + ">"
 	}
-	desc := fmt.Sprintf("<@%s> 想要 **%s** 身份组，资格检查已经通过，现在请大家投票审核。", a.UserID, name)
+	desc := fmt.Sprintf("用户 <@%s> 申请获取 **%s** 身份组，已通过资格预审，现进入社区投票审核阶段。", a.UserID, name)
 	if r.Note != "" {
 		desc += "\n\n" + r.Note
 	}
 	e := &discordgo.MessageEmbed{
-		Title:       truncate("📜 身份组申请："+name, 250),
+		Title:       truncate("📜 身份组申请审核: "+name, 250),
 		Description: truncate(desc, 4000),
 		Color:       appColor(a.Status),
 		Footer:      &discordgo.MessageEmbedFooter{Text: "申请编号 " + a.ID},
@@ -236,11 +236,11 @@ func bullets(lines []string) string {
 func voteRecorded(vote, reason string) string {
 	switch {
 	case vote == store.VoteYes:
-		return "✅ 记下了，你投了支持。"
+		return "✅ 您的支持票已记录！"
 	case strings.TrimSpace(reason) != "":
-		return "✅ 记下了，你投了反对，理由也收到了。"
+		return "✅ 您的反对票与理由已记录！"
 	default:
-		return "✅ 记下了，你投了反对。"
+		return "✅ 您的反对票已记录！"
 	}
 }
 
@@ -254,11 +254,11 @@ func roleLabel(name, id string) string {
 }
 
 func dmExpired(roleName string, ttl time.Duration) string {
-	return fmt.Sprintf("⌛ 你申请的 **%s** 身份组 %s 内没审完，申请自动作废了。还想要的话可以再申请一次。", roleName, config.HumanDuration(ttl))
+	return fmt.Sprintf("⌛ 您申请的身份组 **%s** 超过 %s 未完成审核，申请已自动过期。如有需要可以重新申请。", roleName, config.HumanDuration(ttl))
 }
 
 func dmFailed(roleName, why string) string {
-	return fmt.Sprintf("你申请的 **%s** 身份组审核通过了，但 bot 没能发给你：%s。请找管理员处理。", roleName, why)
+	return fmt.Sprintf("您申请的身份组 **%s** 已通过社区审核，但机器人发放时失败：%s。请联系管理员。", roleName, why)
 }
 
 // ---- 申请下拉 ----
@@ -278,11 +278,11 @@ type applyChoice struct {
 func (c applyChoice) hint() string {
 	switch {
 	case c.Has && c.Rule != nil && c.Rule.NoExit:
-		return "你已经有了"
+		return "你已拥有"
 	case c.Has:
-		return "你已经有了，选它就是退出"
+		return "你已拥有，选择即退出"
 	case c.Pending:
-		return "审核中，选它可以查看或撤回"
+		return "审核中，选择可查看或撤回申请"
 	case c.Rule != nil && c.Rule.Paused:
 		return "暂停招募"
 	case c.Rule == nil:
@@ -290,11 +290,11 @@ func (c applyChoice) hint() string {
 	case strings.TrimSpace(c.Rule.Description) != "":
 		return strings.Join(strings.Fields(c.Rule.Description), " ")
 	case c.Rule.Approval == config.ApplyVote && c.Rule.NeedReason:
-		return "要写理由，再经社区审核"
+		return "需填写理由，并通过社区审核"
 	case c.Rule.Approval == config.ApplyVote:
-		return "要经社区审核"
+		return "需通过社区审核"
 	case c.Rule.NeedReason:
-		return "要写理由"
+		return "需填写理由"
 	}
 	return "直接领取"
 }

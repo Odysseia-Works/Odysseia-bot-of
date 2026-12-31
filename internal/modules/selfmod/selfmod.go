@@ -70,7 +70,7 @@ func (m *Module) Name() string { return "selfmod" }
 func (m *Module) Commands() []*discordgo.ApplicationCommand {
 	link := func() *discordgo.ApplicationCommandOption {
 		return &discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: optLink,
-			Description: "要投票的消息链接（右键消息 → 复制消息链接）", Required: true}
+			Description: "目标消息链接（右键消息 -> 复制消息链接）", Required: true}
 	}
 	sub := func(name, desc string, opts ...*discordgo.ApplicationCommandOption) *discordgo.ApplicationCommandOption {
 		return &discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionSubCommand, Name: name, Description: desc, Options: opts}
@@ -78,27 +78,27 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 	return []*discordgo.ApplicationCommand{
 		{
 			Name:        CmdName,
-			Description: "搬石公投：投票删除搬屎消息、禁言搬屎用户或严肃禁言极端不适发言",
+			Description: "搬石公投：发起删除搬屎消息、禁言搬屎用户、禁言极端不适发言用户的投票",
 			Options: []*discordgo.ApplicationCommandOption{
-				sub(subDelete, "投票删除一条搬屎消息", link()),
-				sub(subMute, "投票禁言搬屎用户", link()),
-				sub(subSerious, "投票严肃禁言发言让人极度不适的用户", link(),
+				sub(subDelete, "发起删除搬屎消息的投票", link()),
+				sub(subMute, "发起禁言搬屎用户的投票", link()),
+				sub(subSerious, "发起对极端不适用户的禁言投票", link(),
 					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionBoolean, Name: optEarly,
-						Description: "满 5 个🚫先删掉原消息（默认是）"},
+						Description: "达到5个🚫时是否立即删除原消息（默认是）"},
 					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: optDesc,
-						Description: "简单说说原消息写了什么，会显示在公告里（提前删除时必填）", MaxLength: 200}),
-				sub(subCooldown, "看看你的冷却还剩多久"),
-				sub(subView, "自己领取或退出归档频道的查看权限",
-					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: optOp, Description: "领取还是退出", Required: true,
-						Choices: []*discordgo.ApplicationCommandOptionChoice{{Name: "领取", Value: opAdd}, {Name: "退出", Value: opRemove}}}),
-				sub(subConfig, "（管理组）看、改搬石公投的频道和冷却"),
-				sub(subBan, "（管理组）管理搬石公投黑名单",
+						Description: "在投票公告中展示的对原消息的简要描述（选择提前删除时必填）", MaxLength: 200}),
+				sub(subCooldown, "查看您当前的自助管理功能冷却状态"),
+				sub(subView, "自助获取或移除查看归档频道的权限",
+					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: optOp, Description: "获取或移除归档查看权限", Required: true,
+						Choices: []*discordgo.ApplicationCommandOptionChoice{{Name: "获取权限", Value: opAdd}, {Name: "移除权限", Value: opRemove}}}),
+				sub(subConfig, "（管理组）查看、修改搬石公投的频道和冷却"),
+				sub(subBan, "（管理组）管理自助管理功能的用户黑名单",
 					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: optOp, Description: "要做什么", Required: true,
 						Choices: []*discordgo.ApplicationCommandOptionChoice{{Name: "添加", Value: "add"}, {Name: "移除", Value: "remove"},
 							{Name: "查看", Value: "list"}, {Name: "清理过期", Value: "clean"}}},
 					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionUser, Name: optUser, Description: "添加、移除时：哪个用户"},
-					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionInteger, Name: optDays, Description: "添加时：禁用几天（0 或不填就是永久）", MinValue: ptr(0.0)},
-					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: optReason, Description: "添加时：原因（可不填）", MaxLength: 200}),
+					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionInteger, Name: optDays, Description: "添加时：封禁时长（天数，0或不填表示永久）", MinValue: ptr(0.0)},
+					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: optReason, Description: "添加时：封禁原因（可选）", MaxLength: 200}),
 			},
 		},
 		{Name: MenuName, Type: discordgo.MessageApplicationCommand},
@@ -136,7 +136,7 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 		return false
 	}
 	if i.Member == nil || i.Member.User == nil {
-		rt.ReplyEphemeral(i, "❌ 这条指令要在服务器里用，私信里用不了。")
+		rt.ReplyEphemeral(i, "❌ 此指令只能在服务器中使用，不能在私信中使用。")
 		return true
 	}
 	if data.CommandType == discordgo.MessageApplicationCommand {
@@ -164,7 +164,7 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 	case subBan:
 		m.cmdBlacklist(ctx, rt, i, o)
 	default:
-		rt.ReplyEphemeral(i, "❌ 没有这个子指令。")
+		rt.ReplyEphemeral(i, "❌ 未知的子指令。")
 	}
 	return true
 }
@@ -192,7 +192,7 @@ func typeFromCode(c string) string {
 	return ""
 }
 
-var typeButton = map[string]string{typeDelete: "删掉这条搬屎消息", typeMute: "禁言这个搬屎用户", typeSerious: "严肃禁言（极端不适）"}
+var typeButton = map[string]string{typeDelete: "删除此搬屎消息", typeMute: "禁言此搬屎用户", typeSerious: "禁言此极端不适发言用户"}
 
 // pickComponents 右键「搬石公投」后的选择按钮。
 func pickComponents(types []string, channelID, messageID string) []discordgo.MessageComponent {
@@ -215,7 +215,7 @@ func (m *Module) onMenu(ctx context.Context, rt *core.Runtime, i *discordgo.Inte
 		rt.ReplyEphemeral(i, deniedText(typeDelete))
 		return
 	}
-	text := fmt.Sprintf("**搬石公投**\n目标消息：%s\n\n你想发起哪种投票？", messageLink(i.GuildID, i.ChannelID, data.TargetID))
+	text := fmt.Sprintf("**搬石公投**\n目标消息：%s\n\n请选择要发起的投票：", messageLink(i.GuildID, i.ChannelID, data.TargetID))
 	respond(rt, i, discordgo.InteractionResponseChannelMessageWithSource, &discordgo.InteractionResponseData{
 		Content: text, Components: pickComponents(types, i.ChannelID, data.TargetID), Flags: discordgo.MessageFlagsEphemeral,
 		AllowedMentions: &discordgo.MessageAllowedMentions{}})
@@ -235,7 +235,7 @@ func (m *Module) HandleComponent(ctx context.Context, rt *core.Runtime, i *disco
 		return false
 	}
 	if i.Member == nil || i.Member.User == nil {
-		rt.ReplyEphemeral(i, "❌ 这条指令要在服务器里用，私信里用不了。")
+		rt.ReplyEphemeral(i, "❌ 此指令只能在服务器中使用，不能在私信中使用。")
 		return true
 	}
 	if strings.HasPrefix(id, idCfg) {
@@ -244,11 +244,11 @@ func (m *Module) HandleComponent(ctx context.Context, rt *core.Runtime, i *disco
 	}
 	switch {
 	case !modal && id == idCancel:
-		respond(rt, i, discordgo.InteractionResponseUpdateMessage, &discordgo.InteractionResponseData{Content: "好的，取消了。", Components: []discordgo.MessageComponent{}})
+		respond(rt, i, discordgo.InteractionResponseUpdateMessage, &discordgo.InteractionResponseData{Content: "已取消。", Components: []discordgo.MessageComponent{}})
 	case !modal && strings.HasPrefix(id, idPick):
 		parts := strings.Split(strings.TrimPrefix(id, idPick), ":")
 		if len(parts) != 3 || typeFromCode(parts[0]) == "" {
-			rt.ReplyEphemeral(i, "❌ 这个按钮过期了，重新右键消息发起吧。")
+			rt.ReplyEphemeral(i, "❌ 按钮已失效，请重新右键发起。")
 			return true
 		}
 		m.onPick(ctx, rt, i, typeFromCode(parts[0]), parts[1], parts[2])
@@ -261,13 +261,13 @@ func (m *Module) HandleComponent(ctx context.Context, rt *core.Runtime, i *disco
 	case modal && strings.HasPrefix(id, idSerious):
 		parts := strings.Split(strings.TrimPrefix(id, idSerious), "_")
 		if len(parts) != 2 {
-			rt.ReplyEphemeral(i, "❌ 没找到目标消息，再试一次吧。")
+			rt.ReplyEphemeral(i, "❌ 无法定位目标消息，请重试。")
 			return true
 		}
 		vals := modalValues(i)
 		early, ok := parseEarlyDelete(vals["early_delete"])
 		if !ok {
-			rt.ReplyEphemeral(i, fmt.Sprintf("❌ 看不懂「是否提前删除消息」填的「%s」：请填「是」或「否」，不填就是「是」。", vals["early_delete"]))
+			rt.ReplyEphemeral(i, fmt.Sprintf("❌ 「是否提前删除消息」填写的内容无法识别（%s），请填「是」或「否」，或留空使用默认值「是」。", vals["early_delete"]))
 			return true
 		}
 		m.submit(ctx, rt, i, typeSerious, messageLink(i.GuildID, parts[0], parts[1]), early, vals["original_description"])
@@ -290,12 +290,12 @@ func (m *Module) onPick(ctx context.Context, rt *core.Runtime, i *discordgo.Inte
 		return
 	}
 	respond(rt, i, discordgo.InteractionResponseModal, &discordgo.InteractionResponseData{
-		CustomID: idSerious + channelID + "_" + messageID, Title: "严肃禁言（极端不适）",
+		CustomID: idSerious + channelID + "_" + messageID, Title: "禁言极端不适发言用户",
 		Components: []discordgo.MessageComponent{
 			discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "original_description", Label: "原消息描述",
-				Style: discordgo.TextInputParagraph, MaxLength: 200, Placeholder: "简单说说原消息写了什么，会显示在公告里（提前删除时必填）"}}},
+				Style: discordgo.TextInputParagraph, MaxLength: 200, Placeholder: "在投票公告中展示的对原消息的简要描述（选择提前删除时必填）"}}},
 			discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "early_delete", Label: "是否提前删除消息（是 / 否）",
-				Style: discordgo.TextInputShort, MaxLength: 4, Placeholder: "不填就是「是」：满 5 个🚫先删掉原消息"}}},
+				Style: discordgo.TextInputShort, MaxLength: 4, Placeholder: "留空默认为「是」：达到5个🚫时立即删除原消息"}}},
 		},
 	})
 }
@@ -305,7 +305,7 @@ func showLinkModal(rt *core.Runtime, i *discordgo.InteractionCreate, typ string)
 		CustomID: idTPBModal + typ, Title: actionName(typ),
 		Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{
 			CustomID: "message_url", Label: "消息链接", Style: discordgo.TextInputShort, Required: true,
-			Placeholder: "贴上要投票的消息链接（右键消息 → 复制消息链接）"}}}},
+			Placeholder: "请粘贴要处理的消息链接（右键消息 -> 复制消息链接）"}}}},
 	})
 }
 
@@ -328,20 +328,20 @@ func modalValues(i *discordgo.InteractionCreate) map[string]string {
 // ---- 发起投票 ----
 
 func deniedText(typ string) string {
-	return fmt.Sprintf("❌ **没有权限**\n\n你不能发起「%s」投票。", actionName(typ))
+	return fmt.Sprintf("❌ **权限不足**\n\n您没有权限使用 `/%s` 指令。", actionName(typ))
 }
 
 func blacklistText(e *banEntry) string {
-	s := "❌ **你现在不能使用搬石公投**\n\n"
+	s := "❌ **您已被禁止使用自助管理功能**\n\n"
 	if e.Reason != "" {
-		s += "**原因：** " + e.Reason + "\n\n"
+		s += "**封禁原因：** " + e.Reason + "\n\n"
 	}
 	if e.ExpiresAt.IsZero() {
-		s += "**解除时间：** 永久\n\n"
+		s += "**解除时间：** 永久封禁\n\n"
 	} else {
 		s += fmt.Sprintf("**解除时间：** <t:%d:F> (<t:%d:R>)\n\n", e.ExpiresAt.Unix(), e.ExpiresAt.Unix())
 	}
-	return s + "有疑问可以找管理员。"
+	return s + "如有疑问，请联系服务器管理员。"
 }
 
 func cooldownOf(c config.SelfModCooldowns, typ string) time.Duration {
@@ -358,7 +358,7 @@ func cooldownOf(c config.SelfModCooldowns, typ string) time.Duration {
 func (m *Module) preCheck(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, typ string) string {
 	cfg := rt.Cfg.SelfMod
 	if !cfg.Enabled() || cfg.Guild != i.GuildID {
-		return "❌ 这个服务器还没开搬石公投，需要管理员先配置。"
+		return "❌ 该服务器未配置自助管理功能，请联系管理员设置。"
 	}
 	uid := i.Member.User.ID
 	if rt.Paused(ctx) && !rt.Cfg.IsSuper(uid) {
@@ -370,16 +370,16 @@ func (m *Module) preCheck(ctx context.Context, rt *core.Runtime, i *discordgo.In
 	st := storeOf(rt)
 	now := time.Now()
 	if e, err := st.banned(ctx, i.GuildID, uid, now); err != nil {
-		return "❌ 出错了，稍后再试。"
+		return "❌ 处理请求时出现错误，请稍后重试。"
 	} else if e != nil {
 		return blacklistText(e)
 	}
 	last, err := st.lastUsed(ctx, i.GuildID, uid, typ)
 	if err != nil {
-		return "❌ 出错了，稍后再试。"
+		return "❌ 处理请求时出现错误，请稍后重试。"
 	}
 	if left := cooldownLeft(cooldownOf(settingsOf(rt, i.GuildID).Cooldowns(), typ), last, now); left > 0 {
-		return fmt.Sprintf("❌ 你的%s还在冷却，**%s** 后再来吧。", cooldownLabel(typ), hm(left))
+		return fmt.Sprintf("❌ 您的%s功能正在冷却中，请等待 **%s** 后再试。", cooldownLabel(typ), hm(left))
 	}
 	return ""
 }
@@ -424,7 +424,7 @@ func (m *Module) submit(ctx context.Context, rt *core.Runtime, i *discordgo.Inte
 		return
 	}
 	if typ == typeSerious && early && strings.TrimSpace(desc) == "" {
-		say("❌ 选了提前删除，就要简单说说原消息写了什么。")
+		say("❌ 选择了提前删除，需要提供原消息的简单描述。")
 		return
 	}
 	kind := kindFor(typ)
@@ -445,29 +445,29 @@ func (m *Module) submit(ctx context.Context, rt *core.Runtime, i *discordgo.Inte
 	}
 	// 当前频道要在能力表的范围里
 	if d, err := check(ctx, rt, actor, kind, i.GuildID, i.ChannelID, nil); err != nil {
-		say("❌ 出错了，稍后再试。")
+		say("❌ 处理请求时出现错误，请稍后重试。")
 		return
 	} else if !d.Allowed {
-		say("❌ 这个频道不能用搬石公投，请到允许的频道再发起。")
+		say("❌ 此频道不允许使用自助管理功能。请在管理员设置的允许频道中使用此指令。")
 		return
 	}
 	g, chID, msgID, ok := parseLink(rawLink)
 	if !ok {
-		say("❌ 链接不对，请贴完整的 Discord 消息链接。")
+		say("❌ 消息链接格式无效，请确保链接是完整的Discord消息链接。")
 		return
 	}
 	if g != i.GuildID {
-		say("❌ 只能对本服务器的消息发起。")
+		say("❌ 只能处理本服务器内的消息。")
 		return
 	}
 	ch, err := rt.Channel(ctx, chID)
 	if err != nil {
-		say("❌ 找不到消息所在的频道：可能被删了，或者 bot 看不到。")
+		say("❌ 找不到目标频道，可能已被删除或机器人无权访问。")
 		return
 	}
 	msg, err := rt.S.ChannelMessage(chID, msgID, discordgo.WithContext(ctx))
 	if err != nil {
-		say("❌ 找不到这条消息，可能已经被删了。")
+		say("❌ 找不到目标消息，可能已被删除。")
 		return
 	}
 	now := time.Now()
@@ -476,7 +476,7 @@ func (m *Module) submit(ctx context.Context, rt *core.Runtime, i *discordgo.Inte
 		say("❌ " + protectedText)
 		return
 	case msg.Author == nil || msg.Author.Bot:
-		say("❌ bot 发的消息不能投票。")
+		say("❌ 不能对机器人发送的消息执行自助管理操作。")
 		return
 	case msg.Author.ID == actor.UserID:
 		say("❌ 不能对自己的消息发起投票。")
@@ -484,17 +484,17 @@ func (m *Module) submit(ctx context.Context, rt *core.Runtime, i *discordgo.Inte
 	}
 	maxAge := settingsOf(rt, i.GuildID).MessageMaxAge()
 	if old, hours := tooOld(maxAge, msg.Timestamp, now); old {
-		say(fmt.Sprintf("❌ 这条消息是 %d 小时前发的，太久了：只能对 %s 内的消息投票。", hours, limitText(maxAge)))
+		say(fmt.Sprintf("❌ 该消息发送时间超过了限制（%d小时前），只能对过去%s内的消息进行投票。", hours, limitText(maxAge)))
 		return
 	}
 	// 目标消息所在频道也要在范围里
 	if d, err := check(ctx, rt, actor, kind, i.GuildID, chID, nil); err != nil || !d.Allowed {
-		say(fmt.Sprintf("❌ 目标消息在%s <#%s>，那里不能用搬石公投。\n\n**两边都要允许：**\n• 你发起指令的频道 ✅\n• 目标消息所在的频道 ❌\n\n", channelTypeText(ch.Type), chID))
+		say(fmt.Sprintf("❌ 目标消息所在的%s <#%s> 不允许使用自助管理功能。\n\n**权限要求：**\n• 使用指令的频道必须被授权 ✅\n• 目标消息所在的频道也必须被授权 ❌\n\n", channelTypeText(ch.Type), chID))
 		return
 	}
 	// 对象：排位、是不是 bot（能力表）
 	if d, err := check(ctx, rt, actor, kind, i.GuildID, chID, []string{msg.Author.ID}); err != nil {
-		say("❌ 出错了，稍后再试。")
+		say("❌ 处理请求时出现错误，请稍后重试。")
 		return
 	} else if !d.Allowed {
 		say("❌ " + d.Reason)
@@ -517,16 +517,22 @@ func (m *Module) createOrMerge(ctx context.Context, rt *core.Runtime, i *discord
 	id := voteID(i.GuildID, msg.ID, typ)
 	old, err := st.vote(ctx, id)
 	if err != nil {
-		return "❌ 出错了，稍后再试。", false
+		return "❌ 处理请求时出现错误，请稍后重试。", false
 	}
 	if old != nil {
+		switch old.Status {
+		case statusCompleted:
+			return "❌ 这条消息的同类投票已经结束了，同一条消息只能投一次。", false
+		case statusFailed:
+			return "❌ 这条消息投过同类投票，但当时没执行成，不能再投了；需要处理请联系管理组。", false
+		}
 		if old.InitiatorID == uid || slices.Contains(old.Initiators, uid) {
-			return "✅ 你已经对这条消息发起过同样的投票了。", false
+			return "✅ 您已经对这个消息发起过相同的投票了。", false
 		}
 		if err := st.addInitiator(ctx, old, uid); err != nil {
-			return "❌ 出错了，稍后再试。", false
+			return "❌ 处理请求时出现错误，请稍后重试。", false
 		}
-		return "✅ 已经有人发起了，算你一份。", false
+		return "✅ 已合并到现有的投票中。", false
 	}
 	r := rulesOf(rt)
 	v := &Vote{
@@ -540,11 +546,11 @@ func (m *Module) createOrMerge(ctx context.Context, rt *core.Runtime, i *discord
 		v.InitialPrev, _ = st.seriousCount(ctx, i.GuildID, msg.Author.ID, id, now)
 	}
 	if err := st.insertVote(ctx, v); err != nil {
-		return "❌ 出错了，稍后再试。", false
+		return "❌ 处理请求时出现错误，请稍后重试。", false
 	}
 	_ = rt.Store.Log(ctx, v.ID, uid, "selfmod_vote_started", map[string]string{"type": typ, "target": msg.Author.ID, "message": v.URL()})
 	m.announce(ctx, rt, v, now)
-	return "✅ 投票发起了。", true
+	return "✅ 投票已启动。", true
 }
 
 func (m *Module) announce(ctx context.Context, rt *core.Runtime, v *Vote, now time.Time) {
@@ -559,8 +565,10 @@ func (m *Module) announce(ctx context.Context, rt *core.Runtime, v *Vote, now ti
 			}
 		}
 	}
+	e := rulesOf(rt).startEmbed(v, count, conflict, now)
+	e.Footer.Text += rt.VoterRuleText(v.GuildID)
 	msg, err := rt.S.ChannelMessageSendComplex(v.ChannelID, &discordgo.MessageSend{
-		Embeds: []*discordgo.MessageEmbed{rulesOf(rt).startEmbed(v, count, conflict, now)}, AllowedMentions: &discordgo.MessageAllowedMentions{},
+		Embeds: []*discordgo.MessageEmbed{e}, AllowedMentions: &discordgo.MessageAllowedMentions{},
 	}, discordgo.WithContext(ctx))
 	if err != nil {
 		rt.Log.Warn("发搬石公投公告失败", "vote", v.ID, "err", core.ExplainError(err))
@@ -582,7 +590,7 @@ func (m *Module) cmdCooldown(ctx context.Context, rt *core.Runtime, i *discordgo
 	st := storeOf(rt)
 	now := time.Now()
 	var b strings.Builder
-	b.WriteString("**🕐 你的冷却**\n\n")
+	b.WriteString("**🕐 您的冷却状态**\n\n")
 	for _, row := range []struct{ typ, icon string }{{typeDelete, "🗑️"}, {typeMute, "🔇"}, {typeSerious, "🚨"}} {
 		cd := cooldownOf(settingsOf(rt, i.GuildID).Cooldowns(), row.typ)
 		last, _ := st.lastUsed(ctx, i.GuildID, i.Member.User.ID, row.typ)
@@ -593,12 +601,12 @@ func (m *Module) cmdCooldown(ctx context.Context, rt *core.Runtime, i *discordgo
 
 func cooldownLine(icon, label string, cd time.Duration, last, now time.Time) string {
 	if cd <= 0 {
-		return fmt.Sprintf("%s **%s：** 不限\n", icon, label)
+		return fmt.Sprintf("%s **%s：** 无冷却限制\n", icon, label)
 	}
 	if left := cooldownLeft(cd, last, now); left > 0 {
-		return fmt.Sprintf("%s **%s：** ❌ 冷却中，还要 **%s**\n", icon, label, hm(left))
+		return fmt.Sprintf("%s **%s：** ❌ 冷却中，还需等待 **%s**\n", icon, label, hm(left))
 	}
-	return fmt.Sprintf("%s **%s：** ✅ 可以用\n", icon, label)
+	return fmt.Sprintf("%s **%s：** ✅ 可以使用\n", icon, label)
 }
 
 // ---- 归档查看权限 ----
@@ -606,11 +614,11 @@ func cooldownLine(icon, label string, cd time.Duration, last, now time.Time) str
 func (m *Module) cmdArchiveView(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, op string) {
 	role := rt.Cfg.SelfMod.ArchiveViewRole
 	if role == "" || rt.Cfg.SelfMod.Guild != i.GuildID {
-		rt.ReplyEphemeral(i, "❌ **还没设归档查看身份组**\n\n需要管理员先在配置里设好。")
+		rt.ReplyEphemeral(i, "❌ **未设置归档查看身份组**\n\n服务器管理员尚未设置归档查看身份组，请联系管理员进行设置。")
 		return
 	}
 	if op != opAdd && op != opRemove {
-		rt.ReplyEphemeral(i, "❌ 没有这个操作。")
+		rt.ReplyEphemeral(i, "❌ 未知的操作。")
 		return
 	}
 	rt.Propose(ctx, i, &core.Action{Kind: kindArchiveView, RoleID: role, Extra: map[string]string{"op": op}})
@@ -622,7 +630,7 @@ func (m *Module) cmdArchiveView(ctx context.Context, rt *core.Runtime, i *discor
 func configText(cfg *config.Config, set Settings, now time.Time) string {
 	s := cfg.SelfMod
 	if !s.Enabled() {
-		return "❌ 这个服务器还没开搬石公投。"
+		return "❌ 该服务器未配置自助管理功能。"
 	}
 	r := rules{}
 	if s.Test != nil {
@@ -711,15 +719,15 @@ func (m *Module) cmdBlacklist(ctx context.Context, rt *core.Runtime, i *discordg
 	switch o.String(optOp) {
 	case "add":
 		if uid == "" {
-			rt.ReplyEphemeral(i, "❌ 要填「用户」。")
+			rt.ReplyEphemeral(i, "❌ 请填「用户」。")
 			return
 		}
 		if u := resolvedUser(i, uid); u != nil && u.Bot {
-			rt.ReplyEphemeral(i, "❌ bot 不用加进黑名单。")
+			rt.ReplyEphemeral(i, "❌ 不能将机器人添加到黑名单。")
 			return
 		}
 		if uid == me {
-			rt.ReplyEphemeral(i, "❌ 不能把自己加进黑名单。")
+			rt.ReplyEphemeral(i, "❌ 不能将自己添加到黑名单。")
 			return
 		}
 		days := int(o.Int(optDays))
@@ -728,30 +736,30 @@ func (m *Module) cmdBlacklist(ctx context.Context, rt *core.Runtime, i *discordg
 			e.ExpiresAt = now.AddDate(0, 0, days)
 		}
 		if err := st.ban(ctx, i.GuildID, e); err != nil {
-			rt.ReplyEphemeral(i, "❌ 加进黑名单时出错了，稍后再试。")
+			rt.ReplyEphemeral(i, "❌ 添加用户到黑名单时出错，请稍后重试。")
 			return
 		}
 		rt.AuditIn(i.GuildID, logKey, fmt.Sprintf("🚷 **搬石公投黑名单 添加** · <@%s> · 执行人 <@%s> · %s · 原因：%s", uid, me, banLength(days), orDash(e.Reason)))
 		rt.ReplyEphemeral(i, addedText(uid, me, days, e))
 	case "remove":
 		if uid == "" {
-			rt.ReplyEphemeral(i, "❌ 要填「用户」。")
+			rt.ReplyEphemeral(i, "❌ 请填「用户」。")
 			return
 		}
 		ok, err := st.unban(ctx, i.GuildID, uid)
 		switch {
 		case err != nil:
-			rt.ReplyEphemeral(i, "❌ 移出黑名单时出错了，稍后再试。")
+			rt.ReplyEphemeral(i, "❌ 从黑名单移除用户时出错，请稍后重试。")
 		case !ok:
-			rt.ReplyEphemeral(i, fmt.Sprintf("❌ <@%s> 不在黑名单里。", uid))
+			rt.ReplyEphemeral(i, fmt.Sprintf("❌ 用户 <@%s> 不在黑名单中。", uid))
 		default:
 			rt.AuditIn(i.GuildID, logKey, fmt.Sprintf("✅ **搬石公投黑名单 移除** · <@%s> · 执行人 <@%s>", uid, me))
-			rt.ReplyEphemeral(i, fmt.Sprintf("✅ **已移出搬石公投黑名单**\n\n**用户：** <@%s> (%s)\n**执行人：** <@%s>\n\n这个人现在可以正常使用搬石公投了。", uid, uid, me))
+			rt.ReplyEphemeral(i, fmt.Sprintf("✅ **已将用户从自助管理黑名单移除**\n\n**用户：** <@%s> (%s)\n**执行人：** <@%s>\n\n该用户现在可以正常使用自助管理功能。", uid, uid, me))
 		}
 	case "list":
 		list, err := st.blacklist(ctx, i.GuildID)
 		if err != nil {
-			rt.ReplyEphemeral(i, "❌ 读取黑名单时出错了，稍后再试。")
+			rt.ReplyEphemeral(i, "❌ 查看黑名单时出错，请稍后重试。")
 			return
 		}
 		rt.ReplyEphemeral(i, listText(list, now))
@@ -759,14 +767,14 @@ func (m *Module) cmdBlacklist(ctx context.Context, rt *core.Runtime, i *discordg
 		n, err := st.cleanBlacklist(ctx, i.GuildID, now)
 		switch {
 		case err != nil:
-			rt.ReplyEphemeral(i, "❌ 清理过期条目时出错了，稍后再试。")
+			rt.ReplyEphemeral(i, "❌ 清理过期条目时出错，请稍后重试。")
 		case n > 0:
-			rt.ReplyEphemeral(i, fmt.Sprintf("✅ 清掉了 %d 条过期记录。", n))
+			rt.ReplyEphemeral(i, fmt.Sprintf("✅ 已清理 %d 个过期的黑名单条目。", n))
 		default:
-			rt.ReplyEphemeral(i, "✅ 没有过期的记录要清。")
+			rt.ReplyEphemeral(i, "✅ 没有需要清理的过期条目。")
 		}
 	default:
-		rt.ReplyEphemeral(i, "❌ 没有这个操作。")
+		rt.ReplyEphemeral(i, "❌ 未知的操作。")
 	}
 }
 
@@ -793,7 +801,7 @@ func orDash(s string) string {
 }
 
 func addedText(uid, by string, days int, e banEntry) string {
-	s := fmt.Sprintf("✅ **已加入搬石公投黑名单**\n\n**用户：** <@%s> (%s)\n**执行人：** <@%s>\n", uid, uid, by)
+	s := fmt.Sprintf("✅ **已将用户添加到自助管理黑名单**\n\n**用户：** <@%s> (%s)\n**执行人：** <@%s>\n", uid, uid, by)
 	if days > 0 {
 		s += fmt.Sprintf("**时长：** %d 天\n**解除时间：** <t:%d:F> (<t:%d:R>)\n", days, e.ExpiresAt.Unix(), e.ExpiresAt.Unix())
 	} else {
@@ -802,7 +810,7 @@ func addedText(uid, by string, days int, e banEntry) string {
 	if e.Reason != "" {
 		s += "**原因：** " + e.Reason + "\n"
 	}
-	return s + "\n这个人不能再发起搬石公投（`/搬石公投` 和右键「搬石公投」都不行），点的表情也不计票。"
+	return s + "\n该用户将无法发起搬石公投（`/搬石公投` 和右键「搬石公投」）。\n\n该用户的投票（表情反应）也将不被计入统计。"
 }
 
 func listText(list []*banEntry, now time.Time) string {
@@ -814,7 +822,7 @@ func listText(list []*banEntry, now time.Time) string {
 			continue
 		}
 		active++
-		fmt.Fprintf(&b, "<@%s> (%s)\n  • 加入时间: <t:%d:R>\n", e.UserID, e.UserID, e.BannedAt.Unix())
+		fmt.Fprintf(&b, "<@%s> (%s)\n  • 封禁时间: <t:%d:R>\n", e.UserID, e.UserID, e.BannedAt.Unix())
 		if e.ExpiresAt.IsZero() {
 			b.WriteString("  • 解除时间: 永久\n")
 		} else {
@@ -826,14 +834,14 @@ func listText(list []*banEntry, now time.Time) string {
 		b.WriteString("\n")
 	}
 	if active == 0 && expired == 0 {
-		return "✅ 黑名单是空的。"
+		return "✅ 当前服务器的自助管理黑名单为空。"
 	}
-	s := fmt.Sprintf("📋 **搬石公投黑名单**（%d 人）\n\n", active) + b.String()
+	s := fmt.Sprintf("📋 **自助管理黑名单** (共 %d 人)\n\n", active) + b.String()
 	if expired > 0 {
-		s += fmt.Sprintf("\n💡 另有 %d 条已过期，可以用 `/管理 搬石公投 黑名单 操作:清理过期` 清掉。", expired)
+		s += fmt.Sprintf("\n💡 提示：有 %d 个已过期的条目，使用 `/管理 搬石公投 黑名单 操作:清理过期` 清理。", expired)
 	}
 	if utf8Len(s) > 1900 {
-		s = truncRunes(s, 1900) + "\n\n…（太长了，后面省略）"
+		s = truncRunes(s, 1900) + "\n\n... (列表过长，已截断)"
 	}
 	return s
 }

@@ -65,7 +65,7 @@ func TestDescribe(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 	a = &core.Action{RoleID: "frog", Extra: map[string]string{"round": "5"}}
-	if got := (applyHandler{}).Describe(nil, a); len(got) != 2 || got[0] != "确定要申请 <@&frog> 吗？（公开招募场次 #5）" {
+	if got := (applyHandler{}).Describe(nil, a); len(got) != 2 || got[0] != "请确认申请 <@&frog>（公开招募场次 #5）。" {
 		t.Errorf("%v", got)
 	}
 	for _, sub := range []string{subInquireNow, subRecruitNow, subSettleNow, subCloseRecruit} {

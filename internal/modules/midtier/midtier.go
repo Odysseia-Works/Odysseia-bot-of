@@ -355,11 +355,11 @@ func handleConfig(ctx context.Context, rt *core.Runtime, i *discordgo.Interactio
 func withLimits(m store.MidTier, timeout, warn string) (store.MidTier, error) {
 	t, err := config.ParseDuration(timeout)
 	if err != nil {
-		return m, fmt.Errorf("禁言上限的格式不对，可以写成 `2h`（2 小时）、`3d`（3 天）这样")
+		return m, fmt.Errorf("禁言上限格式错误，请使用如 `2h`（2小时）、`3d`（3天）")
 	}
 	w, err := config.ParseDuration(warn)
 	if err != nil {
-		return m, fmt.Errorf("警告上限的格式不对，可以写成 `7d`（7 天）、`12h`（12 小时）这样")
+		return m, fmt.Errorf("警告上限格式错误，请使用如 `7d`（7天）、`12h`（12小时）")
 	}
 	if why := config.MidLimitProblem(t, w); why != "" {
 		return m, errors.New(why)

@@ -60,18 +60,18 @@ func download(ctx context.Context, raw string, limit int64) ([]byte, error) {
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("连不上附件服务器")
+		return nil, fmt.Errorf("下载请求失败")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("附件服务器返回 %d", resp.StatusCode)
+		return nil, fmt.Errorf("下载失败，状态码: %d", resp.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("读取附件出错")
+		return nil, fmt.Errorf("下载失败")
 	}
 	if int64(len(b)) > limit {
-		return nil, fmt.Errorf("文件太大")
+		return nil, fmt.Errorf("文件过大")
 	}
 	return b, nil
 }
@@ -97,16 +97,16 @@ func truncRunes(s string, n int) string {
 // longField 超过 300 字时截断，并把全文做成 txt 附件。
 func longField(content, messageID, kind string, files *[]*discordgo.File) string {
 	if content == "" {
-		return "*（空）*"
+		return "*（无内容）*"
 	}
 	if utf8.RuneCountInString(content) <= fieldMax {
 		return content
 	}
 	name := fmt.Sprintf("%s_%d_%s.txt", messageID, time.Now().UnixMilli(), kind)
-	full := strings.Join([]string{"# " + kind, "消息 ID：" + messageID, "归档于：" + time.Now().In(beijing).Format("2006/1/2 15:04:05"),
-		fmt.Sprintf("共 %d 字", utf8.RuneCountInString(content)), "", "## 全文", "", content}, "\n")
+	full := strings.Join([]string{"# " + kind, "消息ID: " + messageID, "归档时间: " + time.Now().In(beijing).Format("2006/1/2 15:04:05"),
+		fmt.Sprintf("内容长度: %d 字符", utf8.RuneCountInString(content)), "", "## 完整内容:", "", content}, "\n")
 	*files = append(*files, &discordgo.File{Name: name, ContentType: "text/plain; charset=utf-8", Reader: strings.NewReader(full)})
-	return truncRunes(content, fieldMax) + "\n\n……（太长，只显示前 300 字）\n\n📄 全文见附件：" + name
+	return truncRunes(content, fieldMax) + "\n\n... (内容过长已截断)\n\n📄 完整内容请查看附件: " + name
 }
 
 // archive 把消息发到归档频道。没配归档频道、或发送失败，返回 false（归档失败也继续删）。
@@ -115,9 +115,9 @@ func archive(ctx context.Context, rt *core.Runtime, msg *discordgo.Message, v *V
 	if chID == "" {
 		return false
 	}
-	actionType, icon, why, color := "禁言投票", "🔇", "禁言投票票数够了，这条消息已删除", archiveColorM
+	actionType, icon, why, color := "禁言用户投票", "🔇", "因禁言用户投票达到阈值被删除", archiveColorM
 	if v.Type == typeDelete {
-		actionType, icon, why, color = "删除投票", "🗑️", "⚠️ 反应数够了，搬石公投把这条消息删了", archiveColorD
+		actionType, icon, why, color = "删除消息投票", "🗑️", "因达到⚠️反应阈值被自助管理系统删除", archiveColorD
 	}
 	var files []*discordgo.File
 	author := ""
@@ -125,19 +125,19 @@ func archive(ctx context.Context, rt *core.Runtime, msg *discordgo.Message, v *V
 		author = msg.Author.Username
 	}
 	e := &discordgo.MessageEmbed{
-		Title:       "📁 已删消息存档 " + icon,
-		Description: why,
+		Title:       "📁 消息归档记录 " + icon,
+		Description: "以下消息" + why,
 		Color:       color,
 		Timestamp:   time.Now().Format(time.RFC3339),
 		Fields: []*discordgo.MessageEmbedField{
-			{Name: "📝 内容", Value: longField(msg.Content, msg.ID, "消息内容", &files)},
-			{Name: "👤 发送人", Value: fmt.Sprintf("<@%s> (%s)", v.TargetUserID, author), Inline: true},
-			{Name: "📍 原位置", Value: fmt.Sprintf("[点这里跳过去](%s)", v.URL()), Inline: true},
-			{Name: "⚠️ 票数", Value: fmt.Sprintf("%d（同一人只算一次）", v.Count), Inline: true},
-			{Name: "🙋 发起人", Value: fmt.Sprintf("<@%s>", v.InitiatorID), Inline: true},
-			{Name: "🕐 删除于", Value: fmt.Sprintf("<t:%d:f>", time.Now().Unix()), Inline: true},
-			{Name: "📋 投票", Value: actionType, Inline: true},
-			{Name: "🔗 消息 ID", Value: "`" + msg.ID + "`"},
+			{Name: "📝 原消息内容", Value: longField(msg.Content, msg.ID, "消息内容", &files)},
+			{Name: "👤 消息作者", Value: fmt.Sprintf("<@%s> (%s)", v.TargetUserID, author), Inline: true},
+			{Name: "📍 原消息位置", Value: fmt.Sprintf("[跳转到原位置](%s)", v.URL()), Inline: true},
+			{Name: "⚠️ 反应数量", Value: fmt.Sprintf("%d个（去重后）", v.Count), Inline: true},
+			{Name: "🚀 发起人", Value: fmt.Sprintf("<@%s>", v.InitiatorID), Inline: true},
+			{Name: "🕐 删除时间", Value: fmt.Sprintf("<t:%d:f>", time.Now().Unix()), Inline: true},
+			{Name: "📋 投票类型", Value: actionType, Inline: true},
+			{Name: "🔗 消息ID", Value: "`" + msg.ID + "`"},
 		},
 	}
 	if len(msg.Attachments) > 0 {
@@ -146,12 +146,12 @@ func archive(ctx context.Context, rt *core.Runtime, msg *discordgo.Message, v *V
 		var total int64
 		for _, att := range msg.Attachments {
 			if !hasExt(allowedExts, att.Filename) {
-				lines = append(lines, fmt.Sprintf("❌ [%s](%s)（%s）没存：不收 %s 类型的文件", att.Filename, att.URL, fileSize(att.Size), path.Ext(att.Filename)))
+				lines = append(lines, fmt.Sprintf("❌ [%s](%s) (%s) - 下载失败: 不支持的文件类型: %s", att.Filename, att.URL, fileSize(att.Size), path.Ext(att.Filename)))
 				continue
 			}
 			b, err := download(ctx, att.URL, min(int64(maxFileBytes), maxTotalBytes-total))
 			if err != nil {
-				lines = append(lines, fmt.Sprintf("❌ [%s](%s)（%s）没存：%s", att.Filename, att.URL, fileSize(att.Size), err.Error()))
+				lines = append(lines, fmt.Sprintf("❌ [%s](%s) (%s) - 下载失败: %s", att.Filename, att.URL, fileSize(att.Size), err.Error()))
 				continue
 			}
 			total += int64(len(b))
@@ -159,11 +159,11 @@ func archive(ctx context.Context, rt *core.Runtime, msg *discordgo.Message, v *V
 			display := att.Filename
 			if hasExt(mediaExts, att.Filename) {
 				media = true
-				display = "🔞 " + att.Filename + "（已遮挡）"
+				display = "🔞 " + att.Filename + " (媒体文件，已添加剧透效果)"
 				name = "SPOILER_" + name
 			}
 			files = append(files, &discordgo.File{Name: name, ContentType: att.ContentType, Reader: bytes.NewReader(b)})
-			lines = append(lines, fmt.Sprintf("✅ %s（%s）已存", display, fileSize(att.Size)))
+			lines = append(lines, fmt.Sprintf("✅ %s (%s) - 已保存", display, fileSize(att.Size)))
 		}
 		val := strings.Join(lines, "\n")
 		if media {
@@ -172,7 +172,7 @@ func archive(ctx context.Context, rt *core.Runtime, msg *discordgo.Message, v *V
 		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "📎 附件", Value: longField(val, msg.ID, "附件详情", &files)})
 	}
 	if len(msg.Embeds) > 0 {
-		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "🎴 卡片", Value: fmt.Sprintf("原消息带 %d 张卡片（embed）", len(msg.Embeds))})
+		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "🎴 嵌入消息", Value: fmt.Sprintf("包含 %d 个嵌入消息", len(msg.Embeds))})
 	}
 	for _, f := range e.Fields {
 		f.Value = truncRunes(f.Value, 1024)

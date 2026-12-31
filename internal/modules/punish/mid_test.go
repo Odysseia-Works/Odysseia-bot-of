@@ -41,10 +41,10 @@ func TestMidLimitProblem(t *testing.T) {
 		want    string
 	}{
 		{"timeout", 28 * day, 60 * day, ""},
-		{"timeout", 29 * day, 0, "中层最多能禁言 28 天"},
-		{"timeout", day, 61 * day, "中层最多能警告 60 天"},
+		{"timeout", 29 * day, 0, "中层禁言最长为 28 天"},
+		{"timeout", day, 61 * day, "中层警告最长为 60 天"},
 		{"warn", 60 * day, 0, ""},
-		{"warn", 61 * day, 0, "警告时长超出上限"},
+		{"warn", 61 * day, 0, "警告时长超过上限"},
 		{"untimeout", 0, 0, ""},
 	}
 	for _, c := range cases {

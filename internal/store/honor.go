@@ -1,7 +1,7 @@
 package store
 
 // 荣誉身份组的永久记录：成员第一次拿到荣誉组就记一条，之后丢了组、退服再回来，
-// 都能在荣誉面板「找回我的荣誉」直接领回来。只有 admin 撤销资格时才标成 revoked（找不回）。
+// 都能在荣誉面板「找回我的荣誉」直接领回来。admin 撤销资格，或者被别人手动摘掉（roles/honoraudit.go），才标成 revoked（找不回）。
 
 import (
 	"context"

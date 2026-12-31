@@ -38,7 +38,7 @@ const (
 	extraMid  = "by_mid"
 
 	// MidDenied 没有权限用 /中层 时的提示。
-	MidDenied = "❌ **没有权限**\n\n你现在还不能用中层指令。\n\n需要的话，请管理组把你的身份组加进中层可用名单（`/管理 中层配置`）。"
+	MidDenied = "❌ **权限不足**\n\n您没有权限使用中层指令。\n\n请联系管理组将您的身份组加入中层可用名单（`/管理 中层配置`）。"
 )
 
 // midKinds 面板种类 → 中层动作。
@@ -126,14 +126,14 @@ func midLimitProblem(kind string, d, warn time.Duration, m store.MidTier) string
 	switch kind {
 	case "timeout":
 		if d > m.MaxTimeout() {
-			return "禁言时长超出上限：中层最多能禁言 " + config.HumanDuration(m.MaxTimeout())
+			return "禁言时长超过上限，中层禁言最长为 " + config.HumanDuration(m.MaxTimeout())
 		}
 		if warn > m.MaxWarn() {
-			return "警告时长超出上限：中层最多能警告 " + config.HumanDuration(m.MaxWarn())
+			return "警告时长超过上限，中层警告最长为 " + config.HumanDuration(m.MaxWarn())
 		}
 	case "warn":
 		if d > m.MaxWarn() {
-			return "警告时长超出上限：中层最多能警告 " + config.HumanDuration(m.MaxWarn())
+			return "警告时长超过上限，中层警告最长为 " + config.HumanDuration(m.MaxWarn())
 		}
 	}
 	return ""

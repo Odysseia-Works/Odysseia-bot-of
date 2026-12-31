@@ -9,5 +9,5 @@
 
 ## 授权
 
-本项目按 PolyForm Noncommercial License 1.0.0 授权。提交 PR 即表示你同意：你的改动按同一协议授权，
+本项目按 GNU Affero General Public License v3.0 授权。提交 PR 即表示你同意：你的改动按同一协议授权，
 并且项目维护者可以在其自己运营的社区部署中使用、修改这些改动。

@@ -17,12 +17,12 @@ func TestValidateModLock(t *testing.T) {
 	}{
 		{id, "引战", false, ""},
 		{id, "", true, ""},
-		{id, "", false, "锁帖原因要写 1～300 个字。"},
+		{id, "", false, "锁帖原因必须是 1～300 字。"},
 		{id, strings.Repeat("字", 300), false, ""},
-		{id, strings.Repeat("字", 301), false, "锁帖原因要写 1～300 个字。"},
-		{"123", "x", false, "请填帖子的数字 ID（17～20 位）。"},
-		{"<#" + id + ">", "x", false, "请填帖子的数字 ID（17～20 位）。"},
-		{"0" + id[1:], "x", true, "请填帖子的数字 ID（17～20 位）。"},
+		{id, strings.Repeat("字", 301), false, "锁帖原因必须是 1～300 字。"},
+		{"123", "x", false, "ID 必须是有效的 Discord 数字 ID（17～20 位）。"},
+		{"<#" + id + ">", "x", false, "ID 必须是有效的 Discord 数字 ID（17～20 位）。"},
+		{"0" + id[1:], "x", true, "ID 必须是有效的 Discord 数字 ID（17～20 位）。"},
 	}
 	for _, c := range cases {
 		if got := ValidateModLock(c.id, c.reason, c.unlock); got != c.want {
@@ -35,18 +35,18 @@ func TestModLockNotice(t *testing.T) {
 	at := time.Unix(1795392000, 0)
 	lock := &core.Action{ID: "abc123", Kind: "thread_lock", ActorID: "42", Reason: "引战", Extra: map[string]string{extraModLock: "1"}}
 	e := ModLockNotice(lock, at, "")
-	if e.Title != "🔒 帖子已锁定" || e.Color != 0xe74c3c || e.Footer.Text != "thread-moderation:abc123" ||
-		e.Description != "原因：引战\n处理人：<@42>\n时间：<t:1795392000:F>\n\n这个帖子已经锁定并归档，大家暂时不能再回复了。" {
-		t.Errorf("锁帖公示不对：%+v", e)
+	if e.Title != "🔒 子区已锁定" || e.Color != 0xe74c3c || e.Footer.Text != "thread-moderation:abc123" ||
+		e.Description != "锁帖原因：引战\n操作人：<@42>\n操作时间：<t:1795392000:F>\n\n该子区已锁定并归档，普通成员无法继续回复。" {
+		t.Errorf("锁帖公示和 TPB 不一致：%+v", e)
 	}
 	unlock := &core.Action{ID: "abc124", Kind: "thread_unlock", ActorID: "42"}
 	e = ModLockNotice(unlock, at, "")
-	if e.Title != "🔓 帖子已解锁" || e.Color != 0x2ecc71 ||
-		e.Description != "处理人：<@42>\n时间：<t:1795392000:F>\n\n这个帖子解锁了，可以继续聊了。" {
-		t.Errorf("解锁公示不对：%+v", e)
+	if e.Title != "🔓 子区已解锁" || e.Color != 0x2ecc71 ||
+		e.Description != "操作人：<@42>\n操作时间：<t:1795392000:F>\n\n该子区已解除锁定，可以继续正常交流。" {
+		t.Errorf("解锁公示和 TPB 不一致：%+v", e)
 	}
-	e = ModLockNotice(lock, at, "这次操作没做完。")
-	if e.Title != "⚠️ 这次操作没做完" || e.Color != 0xe6a23c || !strings.HasSuffix(e.Description, "\n\n这次操作没做完。") {
+	e = ModLockNotice(lock, at, "本次操作未完成。")
+	if e.Title != "⚠️ 子区操作未完成" || e.Color != 0xe6a23c || !strings.HasSuffix(e.Description, "\n\n本次操作未完成。") {
 		t.Errorf("更正公示不对：%+v", e)
 	}
 }

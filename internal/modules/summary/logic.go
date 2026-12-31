@@ -46,11 +46,11 @@ func parseTimeInput(s string, now time.Time) (time.Time, error) {
 	case reClock.MatchString(s):
 		layout, v = "2006-01-02 15:04", now.Format("2006-01-02")+" "+s
 	default:
-		return time.Time{}, timeError{fmt.Sprintf("看不懂时间「%s」。\n可以这样写：2026-11-24 13:05、2026-11-24、11-24（今年）、13:05（今天）", s)}
+		return time.Time{}, timeError{fmt.Sprintf("不支持的时间格式: %s\n支持格式: YYYY-MM-DD, YYYY-MM-DD HH:mm, MM-DD, HH:mm", s)}
 	}
 	t, err := time.ParseInLocation(layout, v, cst)
 	if err != nil {
-		return time.Time{}, timeError{"没有这个日期或时间：" + s}
+		return time.Time{}, timeError{"无效的时间: " + s}
 	}
 	return t, nil
 }
@@ -58,13 +58,13 @@ func parseTimeInput(s string, now time.Time) (time.Time, error) {
 // validateTimeRange 开始早于结束、跨度不超过 maxDays 天、结束不晚于现在。
 func validateTimeRange(start, end, now time.Time, maxDays int) error {
 	if !start.Before(end) {
-		return timeError{"开始时间要比结束时间早"}
+		return timeError{"开始时间必须早于结束时间"}
 	}
 	if end.Sub(start) > time.Duration(maxDays)*24*time.Hour {
-		return timeError{fmt.Sprintf("一次最多总结 %d 天的消息", maxDays)}
+		return timeError{fmt.Sprintf("时间范围不能超过 %d 天", maxDays)}
 	}
 	if end.After(now) {
-		return timeError{"结束时间不能晚于现在"}
+		return timeError{"结束时间不能是未来时间"}
 	}
 	return nil
 }
@@ -267,15 +267,15 @@ func buildPrompt(msgs []message, ch channelInfo, extra string) []chatMessage {
 
 // fallbackOverview AI 失败时发的基础总结：只有条数和人数。
 func fallbackOverview(msgs []message) string {
-	return fmt.Sprintf("这段时间里频道共有 %d 条消息，%d 人发言。（AI 总结没有生成出来，这里只有统计。）", len(msgs), len(stats(msgs)))
+	return fmt.Sprintf("本频道在指定时间段内共有 %d 条消息，由 %d 位用户参与讨论。", len(msgs), len(stats(msgs)))
 }
 
 // privateErrorMessage AI 出错时私下告诉发起人。
 func privateErrorMessage(err string) string {
 	if err == "" {
-		err = "没有拿到具体原因"
+		err = "未知错误"
 	}
-	return "⚠️ AI 总结没生成出来，频道里发的是只有统计数字的基础总结。\n\n出错原因：\n```" + truncRunes(err, 1500) + "```"
+	return "⚠️ AI总结生成时发生错误，已回退为基础总结。\n\n错误信息：\n```" + truncRunes(err, 1500) + "```"
 }
 
 // ---- 输出 ----
@@ -286,7 +286,7 @@ func formatTimeRange(ch channelInfo) string {
 
 // plainTextSummary 公开发出的总结正文：抬头几行统计，后面接 AI 写的内容。
 func plainTextSummary(overview string, ch channelInfo, count, participants int) string {
-	return fmt.Sprintf("📋 **%s 的总结**\n⏰ %s\n📊 %d 条消息，%d 人发言\n\n%s",
+	return fmt.Sprintf("📋 **%s 频道总结**\n⏰ 时间范围: %s\n📊 消息数量: %d 条\n👥 参与用户: %d 人\n\n%s",
 		ch.Name, formatTimeRange(ch), count, participants, overview)
 }
 
@@ -295,11 +295,11 @@ func summaryTextFile(overview string, ch channelInfo, msgs []message, now time.T
 	var b strings.Builder
 	sep := strings.Repeat("=", 50)
 	st := stats(msgs)
-	fmt.Fprintf(&b, "%s 的总结\n生成于：%s\n时间：%s\n共 %d 条消息，%d 人发言\n\n%s\n\n%s\n\n%s\n\n每人发言条数：\n",
+	fmt.Fprintf(&b, "%s 频道总结\n生成时间: %s\n时间范围: %s\n消息数量: %d 条\n参与用户: %d 人\n\n%s\n\n%s\n\n%s\n\n参与用户统计:\n",
 		ch.Name, zhCN(now), formatTimeRange(ch), len(msgs), len(st), sep, overview, sep)
 	lines := make([]string, len(st))
 	for i, u := range st {
-		lines[i] = fmt.Sprintf("%s：%d 条", u.Name, u.Count)
+		lines[i] = fmt.Sprintf("%s: %d 条消息", u.Name, u.Count)
 	}
 	b.WriteString(strings.Join(lines, "\n"))
 	stamp := strings.NewReplacer(":", "-", "/", "-").Replace(zhCN(now))

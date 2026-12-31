@@ -7,7 +7,6 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -64,6 +63,9 @@ type Config struct {
 	// 荣誉组：成员不能自己退出；职务指令、批量身份组、领取规则设置只有能力表里有 honor_manage 的人（admin）能动它；
 	// 正常申请、投票通过照常发。
 	HonorRoles []string `yaml:"honor_roles"`
+	// HonorSelfRestore 荣誉组里，被管理手动摘掉以后本人仍能自己找回的组。
+	// 不写＝全部荣誉组被手动摘掉后都不能自己找回。要拦某个人用 /管理 身份组 禁止领取。
+	HonorSelfRestore []string `yaml:"honor_self_restore"`
 
 	// VoteEligibility 按反应计票（搬石公投、创作者认证）时谁的票算数。
 	VoteEligibility VoteEligibility `yaml:"vote_eligibility"`
@@ -73,8 +75,6 @@ type Config struct {
 
 	// Stats 数据统计（/数据统计）：bot 自己记按天的发言数、成员进出。不写＝不记录。
 	Stats Stats `yaml:"stats"`
-	// Verify 答题验证。不写＝不开。
-	Verify Verify `yaml:"verify"`
 	// ControlledInvite 分服受控邀请（TPB 的 /分服受控邀请）。不写＝不开。见 invite.go。
 	ControlledInvite ControlledInvite `yaml:"controlled_invite"`
 	// InviteLog 进服、退服播报（谁邀请的、用的哪个链接、第几次加入、待了多久）。不写＝不开。见 invitelog.go。
@@ -85,8 +85,6 @@ type Config struct {
 	SelfMod SelfMod `yaml:"self_moderation"`
 	// MidTier 中层处罚（/中层）的初始设置：可用身份组、禁言和警告上限。之后以数据库为准（/中层配置）。见 midtier.go。
 	MidTier MidTier `yaml:"mid_tier"`
-	// ThreadClean 子区自动清理（Odysseia-Main 的子区成员清理）。不写＝不开。见 threadclean.go。
-	ThreadClean ThreadClean `yaml:"thread_clean"`
 	// Contest 赛事（TPB 的赛事模块）：赛事设置在数据库里，这里只有书单同步。见 contest.go。
 	Contest Contest `yaml:"contest"`
 	// RoleRotation 分管身份组轮替（/分管轮替）和 /呼唤蛙人的默认值和频道限制。见 rotation.go。
@@ -132,6 +130,7 @@ type Sync struct {
 	Ban     bool `yaml:"ban"`
 	Timeout bool `yaml:"timeout"`
 	Warn    bool `yaml:"warn"`
+	Kick    bool `yaml:"kick"`
 }
 
 type Rank struct {
@@ -272,39 +271,54 @@ type Approval struct {
 	// 本人确认即执行不变，只是给一个被盗或滥权账号能造成的破坏加天花板。
 	DailyTargets map[string]int `yaml:"daily_targets"`
 	// Escalate 删了恢复不了的特殊情形，额外要几位别的管理同意（不管能力表写的什么）：
-	//   ban_delete_messages  封禁（含批量永封）时选了顺便删消息
-	//   kick_delete_messages 踢出时选了顺便删消息
-	//   purge_all_guild      冲水选了全服务器范围
-	// 不写或 0＝不加。
+	//   ban_delete_messages       单个封禁时选了顺便删消息
+	//   ban_batch_delete_messages 批量永封时选了顺便删消息（不写就跟 ban_delete_messages 一样）
+	//   kick_delete_messages      踢出时选了顺便删消息
+	//   purge_all_guild           冲水会删到 31 天以前的消息（键名是早先只管全服时起的）
+	// 不写或 0＝不加；不写会在启动时提醒，写 0 表示就是不要加人，不提醒。读人数用 EscalateNeed。
 	Escalate map[string]int `yaml:"escalate"`
 }
 
 // EscalateKeys approval.escalate 能写的情形。
 var EscalateKeys = map[string]string{
-	"ban_delete_messages":  "封禁并删消息",
-	"kick_delete_messages": "踢出并删消息",
-	"purge_all_guild":      "全服冲水",
+	"ban_delete_messages":       "封禁并删消息",
+	"ban_batch_delete_messages": "批量永封并删消息",
+	"kick_delete_messages":      "踢出并删消息",
+	"purge_all_guild":           "冲水删到一个月以前",
+}
+
+// EscalateNeed 某种情形要几位别的管理同意；written 是配置里有没有写（写 0 也算写了）。
+// 批量永封没单独写时沿用 ban_delete_messages：以前两者共用一个设置，旧配置的效果不变。
+func (a *Approval) EscalateNeed(key string) (need int, written bool) {
+	need, written = a.Escalate[key]
+	if !written && key == "ban_batch_delete_messages" {
+		need, written = a.Escalate["ban_delete_messages"]
+	}
+	return need, written
 }
 
 // EscalateActions 能力表里的哪些动作会落进 approval.escalate 的哪种情形（具体到某一次操作算不算，
-// 由 core 的 escalateKey 按有没有选删消息、是不是全服范围来定）。两边要一致，core 的测试会对。
+// 由 core 的 escalateKey 按有没有选删消息、冲水是不是删到一个月以前来定）。两边要一致，core 的测试会对。
 var EscalateActions = map[string]string{
 	"ban":         "ban_delete_messages",
-	"ban_batch":   "ban_delete_messages",
+	"ban_batch":   "ban_batch_delete_messages",
 	"ban_request": "ban_delete_messages",
 	"kick":        "kick_delete_messages",
 	"purge":       "purge_all_guild",
 }
 
-// EscalateGaps 找出「能力表给了会删消息的动作，approval.escalate 却没写对应情形（或写了 0）」的地方，每种情形一句话。
+// EscalateGaps 找出「能力表给了会删消息的动作，approval.escalate 却没写对应情形」的地方，每种情形一句话。
 // 这种写法不算错（不写＝不加人），但多半是漏写：删了恢复不了的操作会变成本人确认就执行。
-// 所以只在启动和 -check 时提醒，不拦启动。
+// 所以只在启动和 -check 时提醒，不拦启动。明确写了 0 是有意不加人，不提醒。
 func (c *Config) EscalateGaps() []string {
 	by := map[string][]string{}
 	for _, g := range c.Grants {
 		for action := range g.Actions {
 			key, ok := EscalateActions[action]
-			if !ok || c.Approval.Escalate[key] > 0 {
+			if !ok {
+				continue
+			}
+			if _, written := c.Approval.EscalateNeed(key); written {
 				continue
 			}
 			if !slices.Contains(by[key], action) {
@@ -315,8 +329,8 @@ func (c *Config) EscalateGaps() []string {
 	var out []string
 	for key, actions := range by {
 		sort.Strings(actions)
-		out = append(out, fmt.Sprintf("approval.escalate 没有写 %s（%s）：能力表里给了 %s，现在这种操作不会额外要别的管理同意。要加人就写 %s: 3 这样的人数",
-			key, EscalateKeys[key], strings.Join(actions, "、"), key))
+		out = append(out, fmt.Sprintf("approval.escalate 没有写 %s（%s）：能力表里给了 %s，现在这种操作不会额外要别的管理同意。要加人就写 %s: 3 这样的人数，确定不加就写 %s: 0",
+			key, EscalateKeys[key], strings.Join(actions, "、"), key, key))
 	}
 	sort.Strings(out)
 	return out
@@ -403,9 +417,6 @@ func Load(path string) (*Config, error) {
 	}
 	c, err := Parse(b)
 	if err != nil {
-		return nil, err
-	}
-	if err := c.loadVerifyQuestions(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -516,6 +527,7 @@ func (c *Config) resolve() error {
 	c.resolveArchiveExtra(&errs)
 	c.SuperUsers = c.ids(c.SuperUsers, &errs, "super_users")
 	c.HonorRoles = c.ids(c.HonorRoles, &errs, "honor_roles")
+	c.HonorSelfRestore = c.ids(c.HonorSelfRestore, &errs, "honor_self_restore")
 	c.NoDelete = c.ids(c.NoDelete, &errs, "no_delete")
 	seenAD := map[string]bool{}
 	for i := range c.AutoDelete {
@@ -539,14 +551,12 @@ func (c *Config) resolve() error {
 		c.FourWord.PenaltyRole = c.id(c.FourWord.PenaltyRole, &errs, "four_word.penalty_role")
 	}
 	c.resolveCreatorReview(&errs)
-	c.resolveVerify(&errs)
 	c.resolveControlledInvite(&errs)
 	c.resolveInviteLog(&errs)
 	c.resolveIssueSync(&errs)
 	c.resolveSelfMod(&errs)
 	c.resolveMidTier(&errs)
 	c.resolvePunishPresets(&errs)
-	c.resolveThreadClean(&errs)
 	c.resolveRoleRotation(&errs)
 	c.resolveTitleGuard(&errs)
 	c.resolveTicket(&errs)
@@ -619,14 +629,12 @@ func (c *Config) validate() error {
 	errs = append(errs, c.Aff.problems()...)
 	errs = append(errs, c.validateCreatorReview()...)
 	errs = append(errs, c.Stats.problems()...)
-	errs = append(errs, c.validateVerify()...)
 	errs = append(errs, c.validateControlledInvite()...)
 	errs = append(errs, c.validateInviteLog()...)
 	errs = append(errs, c.Summary.problems()...)
 	errs = append(errs, c.validateSelfMod()...)
 	errs = append(errs, c.validateMidTier()...)
 	errs = append(errs, c.validatePunishPresets()...)
-	errs = append(errs, c.ThreadClean.problems()...)
 	errs = append(errs, c.Contest.problems()...)
 	errs = append(errs, c.RoleRotation.problems()...)
 	errs = append(errs, c.Election.problems()...)

@@ -8,6 +8,8 @@ package punish
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -23,14 +25,14 @@ import (
 // 公示的标题和颜色。
 var (
 	noticeTitles = map[string]string{
-		"ban":         "⛔ 永久封禁通告",
-		"ban_request": "⛔ 永久封禁通告",
-		"timeout":     "🔇 禁言通告",
-		"warn":        "⚠️ 警告通告",
-		"kick":        "👋 踢出通告",
-		"untimeout":   "🔓 禁言已解除",
-		"unban":       "🔓 封禁已解除",
-		"revoke":      "🔓 处罚已撤销",
+		"ban":         "⛔ 永久封禁",
+		"ban_request": "⛔ 永久封禁",
+		"timeout":     "🔇禁言处罚",
+		"warn":        "⚠️警告处罚",
+		"kick":        "👋踢出处罚",
+		"untimeout":   "🔓解除禁言",
+		"unban":       "🔓解除封禁",
+		"revoke":      "🔓撤销处罚",
 	}
 	noticeColors = map[string]int{
 		"ban":         0xED4245, // 红
@@ -68,9 +70,7 @@ type Announcement struct {
 	AvatarURL string
 	// ByMid 是中层在 /中层 面板里做的：「管理员」一栏写成「执行人（中层）」。
 	ByMid bool
-	// ByQA 是答疑组用 /答疑组禁言 做的：「管理员」一栏写成「答疑组成员」。
-	ByQA bool
-	// Image 公示和留痕卡片里带的图（/答疑组禁言 的「图片」），可空。
+	// Image 公示和留痕卡片里带的图，可空。
 	Image *core.File
 	// Quiet 不公示：公示区不发，留痕区卡片上标出来。
 	Quiet bool
@@ -139,8 +139,6 @@ func PublicEmbed(n Announcement) *discordgo.MessageEmbed {
 	switch {
 	case n.ByMid:
 		adminName = "执行人（中层）"
-	case n.ByQA:
-		adminName = "答疑组成员"
 	}
 	admin := field(adminName, fmt.Sprintf("<@%s>", n.ActorID), true)
 	blank := field("​", "​", true)
@@ -266,27 +264,27 @@ func DMText(kind, guild, reason string, d, warn time.Duration, pid, warnID int64
 	var title, body string
 	switch kind {
 	case "timeout":
-		title = "🔇 你被禁言了"
-		body = fmt.Sprintf("由于 **%s**，你在 **%s** 被禁言 %s", r, guild, config.HumanDuration(d))
+		title = "🔇 禁言处罚"
+		body = fmt.Sprintf("您在 **%s** 因 **%s** 被禁言 %s", guild, r, config.HumanDuration(d))
 		if warn > 0 {
-			body += "，同时警告 " + config.HumanDuration(warn)
+			body += "，并被警告 " + config.HumanDuration(warn)
 		}
 		body += "。"
 	case "warn":
-		title = "⚠️ 你收到了警告"
-		body = fmt.Sprintf("由于 **%s**，你在 **%s** 被警告 %s。", r, guild, config.HumanDuration(d))
+		title = "⚠️ 警告处罚"
+		body = fmt.Sprintf("您在 **%s** 因 **%s** 被警告 %s。", guild, r, config.HumanDuration(d))
 	case "kick":
-		title = "👋 你被移出了服务器"
-		body = fmt.Sprintf("由于 **%s**，你被移出了 **%s**。", r, guild)
+		title = "👋 移出服务器"
+		body = fmt.Sprintf("您因 **%s** 被踢出 **%s**。", r, guild)
 	case "ban", "ban_request":
-		title = "⛔ 你被永久封禁"
-		body = fmt.Sprintf("由于 **%s**，你已被 **%s** 永久封禁。", r, guild)
+		title = "⛔ 永久封禁"
+		body = fmt.Sprintf("您因 **%s** 被 **%s** 永久封禁。", r, guild)
 	case "untimeout":
-		title = "🔓 禁言已解除"
-		body = fmt.Sprintf("你在 **%s** 的禁言已经解除。", guild)
+		title = "🔓 解除禁言"
+		body = fmt.Sprintf("您在 **%s** 的禁言已解除。", guild)
 	case "unban":
-		title = "🔓 封禁已解除"
-		body = fmt.Sprintf("你在 **%s** 的封禁已经解除。", guild)
+		title = "🔓 解除封禁"
+		body = fmt.Sprintf("您在 **%s** 的封禁已解除。", guild)
 	default:
 		return ""
 	}
@@ -296,9 +294,9 @@ func DMText(kind, guild, reason string, d, warn time.Duration, pid, warnID int64
 		if warnID > 0 {
 			msg += fmt.Sprintf("（附加警告 %d）", warnID)
 		}
-		msg += "。对处罚有异议的，可以带着编号开工单找管理组申诉。"
+		msg += "。如有异议，可以带上编号通过工单联系管理组申诉。"
 	} else if kind == "kick" || kind == "ban" || kind == "ban_request" {
-		msg += "\n对处罚有异议的，请联系管理组。"
+		msg += "\n如有异议，请联系管理组成员。"
 	}
 	return msg
 }
@@ -386,5 +384,25 @@ func notifyTarget(rt *core.Runtime, a *core.Action, uid string, warn time.Durati
 			msg += affDMNote(rt.Cfg.Aff, no)
 		}
 		rt.DM(uid, msg)
+	}
+}
+
+// keepAttachedImages 原地改公示卡片前调用：卡片大图如果是这条消息自己的附件，把地址换回 attachment://文件名。
+// 不换的话，改完以后 Discord 会把那个附件当成普通附件在卡片外面再显示一遍。
+func keepAttachedImages(m *discordgo.Message) {
+	for _, e := range m.Embeds {
+		if e == nil || e.Image == nil {
+			continue
+		}
+		u, err := url.Parse(e.Image.URL)
+		if err != nil {
+			continue
+		}
+		for _, att := range m.Attachments {
+			if att != nil && att.Filename != "" && path.Base(u.Path) == att.Filename {
+				e.Image = &discordgo.MessageEmbedImage{URL: "attachment://" + att.Filename}
+				break
+			}
+		}
 	}
 }

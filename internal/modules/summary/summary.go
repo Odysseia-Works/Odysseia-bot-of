@@ -50,7 +50,7 @@ const (
 	optExtra     = "额外提示词"
 	optName      = "名称"
 	optPublic    = "公开"
-	permDenied   = "❌ 你没有用这个功能的权限。"
+	permDenied   = "❌ 权限不足：仅授权用户使用此功能。"
 	pausedReason = "bot 已被暂停，现在不能做写操作"
 )
 
@@ -82,10 +82,10 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 	}
 	saveOpts := func() []*discordgo.ApplicationCommandOption {
 		return []*discordgo.ApplicationCommandOption{
-			strOpt(optStart, "开始时间，如 2026-11-24 13:05；不填就用当时的默认", false, false, 100),
-			strOpt(optEnd, "结束时间，如 2026-11-24 18:00；不填就到当时为止", false, false, 100),
-			strOpt(optModel, "用哪个模型；不填用默认的", false, true, 200),
-			strOpt(optExtra, "给 AI 的附加要求，比如「只列结论」", false, false, 4000),
+			strOpt(optStart, "默认开始时间 (YYYY-MM-DD HH:mm)", false, false, 100),
+			strOpt(optEnd, "默认结束时间 (YYYY-MM-DD HH:mm)", false, false, 100),
+			strOpt(optModel, "默认模型名称", false, true, 200),
+			strOpt(optExtra, "默认附加提示词", false, false, 4000),
 		}
 	}
 	sub := func(name, desc string, opts ...*discordgo.ApplicationCommandOption) *discordgo.ApplicationCommandOption {
@@ -94,26 +94,26 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 	group := func(name, desc string, subs ...*discordgo.ApplicationCommandOption) *discordgo.ApplicationCommandOption {
 		return &discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionSubCommandGroup, Name: name, Description: desc, Options: subs}
 	}
-	presetSave := append([]*discordgo.ApplicationCommandOption{nameOpt("预设叫什么（同名会覆盖）", false)}, saveOpts()...)
+	presetSave := append([]*discordgo.ApplicationCommandOption{nameOpt("预设名称（唯一标识）", false)}, saveOpts()...)
 	presetSave = append(presetSave, &discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionBoolean,
-		Name: optPublic, Description: "让全服都能用这个预设（不选就只有你能用）"})
+		Name: optPublic, Description: "是否全服共享此预设（默认仅自己可见）"})
 	return []*discordgo.ApplicationCommand{{
 		Name:        cmdName,
-		Description: "用 AI 总结频道里的讨论，以及管理预设和 AI 接口",
+		Description: "频道 AI 总结（总结频道内容、预设、AI 接口）",
 		// 不设 DefaultMemberPermissions：提案执行监理等四个组都没有「管理消息」，设了他们就看不到。
 		// 真正能不能用由能力表决定；指令可见范围授权后按能力表显示，没授权前大家都看得到、点了会提示权限不足。
 		Options: []*discordgo.ApplicationCommandOption{
-			sub(subRun, "用 AI 总结这个频道一段时间内的消息",
-				strOpt(optStart, "从什么时候开始，如 2026-11-24 13:05；不填就从 30 天前", false, false, 100),
-				strOpt(optEnd, "到什么时候为止，如 2026-11-24 18:00；不填就到现在", false, false, 100),
-				strOpt(optModel, "用哪个模型；不填用默认的", false, true, 200),
-				strOpt(optExtra, "给 AI 的附加要求，比如「只列结论」", false, false, 4000),
+			sub(subRun, "总结指定时间段内的频道消息",
+				strOpt(optStart, "开始时间 (YYYY-MM-DD HH:mm)，不填默认 30 天前", false, false, 100),
+				strOpt(optEnd, "结束时间 (YYYY-MM-DD HH:mm)，不填默认当前时间", false, false, 100),
+				strOpt(optModel, "指定用于总结的AI模型，不填则使用默认模型", false, true, 200),
+				strOpt(optExtra, "可选，附加在默认系统提示词之后", false, false, 4000),
 			),
-			group(grpPreset, "把常用的总结参数存成预设",
-				sub(subSave, "存一个预设（同名就覆盖）", presetSave...),
-				sub(subList, "看看你能用哪些预设"),
-				sub(subDelete, "删掉一个预设", nameOpt("要删的预设", true)),
-				sub(subUse, "用预设总结这个频道（先给你看参数再开始）", nameOpt("要用的预设", true)),
+			group(grpPreset, "管理频道总结的参数预设",
+				sub(subSave, "保存一组总结参数为预设", presetSave...),
+				sub(subList, "列出你可用的所有预设"),
+				sub(subDelete, "删除一个预设", nameOpt("要删除的预设名称", true)),
+				sub(subUse, "使用一个预设来执行频道总结", nameOpt("要使用的预设名称", true)),
 			),
 			group(grpAPI, "设置总结用的 AI 接口（地址、密钥、模型）",
 				sub(subSet, "弹窗填写或修改 AI 接口（密钥加密保存，填了以后谁也看不到原文）"),
@@ -125,10 +125,10 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 				sub(subView, "查看你自己的 AI 接口（密钥只显示末 4 位）"),
 				sub(subClear, "清除你自己的 AI 接口，密钥一起删掉，之后用本服务器共用的"),
 			),
-			group(grpDiscuss, "本服务器大家共用的讨论预设",
-				sub(subSave, "存一个讨论预设（同名就覆盖）", append([]*discordgo.ApplicationCommandOption{nameOpt("预设叫什么", false)}, saveOpts()...)...),
-				sub(subUse, "用讨论预设总结这个频道", nameOpt("要用的预设", true)),
-				sub(subDelete, "删掉一个讨论预设", nameOpt("要删的预设", true)),
+			group(grpDiscuss, "保存、使用或删除本服务器共享的讨论总结预设",
+				sub(subSave, "保存或覆盖本服务器的讨论专用预设", append([]*discordgo.ApplicationCommandOption{nameOpt("预设名称", false)}, saveOpts()...)...),
+				sub(subUse, "使用讨论专用预设执行频道总结", nameOpt("预设名称", true)),
+				sub(subDelete, "删除本服务器的讨论专用预设", nameOpt("预设名称", true)),
 			),
 		},
 	}}
@@ -179,7 +179,7 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 	case grpAPI + " " + subClear:
 		m.apiClear(ctx, rt, i)
 	default:
-		rt.ReplyEphemeral(i, "❌ 没有这个子指令。")
+		rt.ReplyEphemeral(i, "❌ 未知子命令。")
 	}
 	return true
 }

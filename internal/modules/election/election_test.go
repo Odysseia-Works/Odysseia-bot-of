@@ -25,7 +25,7 @@ func TestDefaultWeights(t *testing.T) {
 		t.Fatalf("默认权重应为 0.7:0.3（大众 70%% + 管理 30%%），得到 %v:%v", s.WeightPublic, s.WeightAdmin)
 	}
 	if !s.EnablePublic || !s.EnableAdmin || s.RequireConfirm || s.TieBreak != TiePublic || s.PollEnabled || s.PollIntervalMinutes != 60 {
-		t.Fatalf("默认值不对：%+v", s)
+		t.Fatalf("默认值和旧 bot 不一样：%+v", s)
 	}
 	r := &Round{EnablePublic: true, EnableAdmin: true, WeightPublic: s.WeightPublic, WeightAdmin: s.WeightAdmin}
 	if p, a := jointSplit(r); p != 70 || a != 30 {

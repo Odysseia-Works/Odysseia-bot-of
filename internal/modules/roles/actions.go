@@ -56,6 +56,9 @@ func (h roleHandler) Request(ctx context.Context, rt *core.Runtime, a *core.Acti
 		if why := applyGuard(rule, a); why != "" {
 			return policy.Request{}, errors.New(why)
 		}
+		if why := claimBanned(ctx, rt, a.GuildID, a.Targets[0], a.RoleID); why != "" {
+			return policy.Request{}, errors.New(why)
+		}
 	}
 	// 实时查对象现在的身份组，不信任 Action 里带来的任何东西
 	t, err := rt.Subject(ctx, a.GuildID, a.Targets[0])

@@ -63,7 +63,7 @@ const (
 	// 启动时如果设了这个环境变量，就把 TPB 的 botMessage.sqlite 里的改动记录导进来（导过的会跳过）。
 	envImport = "TPB_BOTMSG_DB"
 
-	msgOptionDesc = "消息链接或消息 ID"
+	msgOptionDesc = "消息链接或消息ID"
 )
 
 type forumState struct {
@@ -89,9 +89,9 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 		return &discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: name, Description: desc, Required: required}
 	}
 	modes := []*discordgo.ApplicationCommandOptionChoice{
-		{Name: "文字（在弹窗里写）", Value: modeText},
-		{Name: "卡片（在弹窗里写）", Value: modeEmbed},
-		{Name: "照搬另一条消息", Value: modeCopy},
+		{Name: "纯文本（弹窗输入）", Value: modeText},
+		{Name: "嵌入卡片（弹窗输入）", Value: modeEmbed},
+		{Name: "复制另一条消息的内容", Value: modeCopy},
 	}
 	mode := func(desc string) *discordgo.ApplicationCommandOption {
 		return &discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: optMode, Description: desc, Choices: modes}
@@ -101,41 +101,41 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 	sub := func(name, desc string, opts ...*discordgo.ApplicationCommandOption) *discordgo.ApplicationCommandOption {
 		return &discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionSubCommand, Name: name, Description: desc, Options: opts}
 	}
-	title := str(optTitle, "帖子标题，100 字以内", true)
+	title := str(optTitle, "帖子标题，最长 100 字", true)
 	title.MaxLength = limitTitle
-	tags := str(optTags, "帖子标签，多个用逗号隔开；有的论坛必须带标签", false)
+	tags := str(optTags, "帖子标签，可多选（逗号分隔）。部分论坛强制要求标签", false)
 	tags.Autocomplete = true
 	return []*discordgo.ApplicationCommand{
 		{
 			Name:        cmdMain,
-			Description: "让 bot 发消息、改它发过的消息、撤销改动，或呼叫所有人",
+			Description: "管理机器人发出的常驻消息（编辑正文 / 发送 / 替换 / 撤销），呼叫所有人",
 			// 只是让普通成员菜单里看不到；真正能不能用由能力表决定
 			DefaultMemberPermissions: core.Perm(discordgo.PermissionManageMessages),
 			Options: []*discordgo.ApplicationCommandOption{
-				sub(subEdit, "改 bot 发过的一条消息", str(optMessage, msgOptionDesc, true)),
-				sub(subSend, "让 bot 在某个频道或帖子里发一条消息",
+				sub(subEdit, "修改机器人已发出消息的文字内容", str(optMessage, msgOptionDesc, true)),
+				sub(subSend, "用机器人在指定频道或论坛帖/子区发一条新消息",
 					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionChannel, Name: optChannel,
-						Description: "发到哪个频道（发到帖子里请用下面的「帖子或频道」）", ChannelTypes: textTypes},
-					str(optLink, "帖子的链接或 ID（频道选择器里选不到帖子，所以单独填）", false),
-					mode("不选就是在弹窗里写文字"),
-					str(optSource, "选「照搬另一条消息」时要填：草稿消息的链接", false),
+						Description: "要发送到的频道（论坛帖/子区请改用下面的「帖子或频道」）", ChannelTypes: textTypes},
+					str(optLink, "论坛帖/子区的链接或ID", false),
+					mode("默认：弹窗写纯文本"),
+					str(optSource, "形式选择「复制另一条消息」时必填：草稿消息的链接", false),
 					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionBoolean, Name: optMention,
-						Description: "正文里的 @ 要不要真的提醒到人（默认不提醒，只显示）"},
+						Description: "是否允许真正 @ 到人/身份组（默认否，只显示不推送）"},
 				),
-				sub(subThread, "让 bot 在论坛开一个帖子（首楼是 bot 的，之后随时能改）",
-					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionChannel, Name: optForum, Description: "在哪个论坛发", Required: true,
+				sub(subThread, "用机器人在论坛频道开一个新帖（之后可随时编辑）",
+					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionChannel, Name: optForum, Description: "要发帖的论坛频道", Required: true,
 						ChannelTypes: []discordgo.ChannelType{discordgo.ChannelTypeGuildForum, discordgo.ChannelTypeGuildMedia}},
 					title, tags,
-					mode("不选就是在弹窗里写首楼文字"),
-					str(optSource, "选「照搬另一条消息」时要填：草稿消息的链接", false),
+					mode("默认：弹窗写纯文本首楼"),
+					str(optSource, "形式选择「复制另一条消息」时必填：草稿消息的链接", false),
 					&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionBoolean, Name: optMention,
-						Description: "首楼里的 @ 要不要真的提醒到人（默认不提醒）"},
+						Description: "首楼是否允许真正 @ 到人/身份组（默认否）"},
 				),
-				sub(subReplace, "把 bot 的一条消息整个换成草稿消息的内容（适合长文和复杂排版）",
-					str(optTarget, "要换掉内容的 bot 消息。"+msgOptionDesc, true),
-					str(optSource, "内容从哪条消息拿（谁发的都行，只复制文字和卡片）", true)),
-				sub(subUndo, "把 bot 的消息退回上一次改动前的样子", str(optMessage, msgOptionDesc, true)),
-				sub(subHistory, "看一条 bot 消息被改过几次、谁改的", str(optMessage, msgOptionDesc, true)),
+				sub(subReplace, "用一条草稿消息的内容，整体覆盖机器人已发出的消息",
+					str(optTarget, "要被修改的机器人消息。"+msgOptionDesc, true),
+					str(optSource, "内容取自哪条消息（只复制文字与卡片）", true)),
+				sub(subUndo, "把机器人消息回退到上一次改动之前的版本", str(optMessage, msgOptionDesc, true)),
+				sub(subHistory, "查看某条机器人消息的改动记录", str(optMessage, msgOptionDesc, true)),
 				callOption(),
 				pushOption(),
 			},
@@ -181,7 +181,7 @@ func may(rt *core.Runtime, i *discordgo.InteractionCreate, kinds ...string) bool
 			return true
 		}
 	}
-	rt.ReplyEphemeral(i, "❌ 你没有「机器人消息」的权限。")
+	rt.ReplyEphemeral(i, "❌ **权限不足**\n\n你没有权限使用「机器人消息」相关指令。")
 	return false
 }
 
@@ -240,42 +240,42 @@ func embedRows(e *discordgo.MessageEmbed, editing bool) []discordgo.MessageCompo
 			f.Image = e.Image.URL
 		}
 	}
-	imageLabel, hint := "图片链接", ""
+	imageLabel, hint := "大图链接", ""
 	if editing {
-		imageLabel, hint = "图片链接（标题、描述、图片都空着就删掉这张卡片）", "空着就不显示"
+		imageLabel, hint = "大图链接（标题/描述/图片全空=删除本卡片）", "留空表示不显示"
 	}
 	return []discordgo.MessageComponent{
 		input("title", "标题", discordgo.TextInputShort, hint, f.Title, false, limitEmbedTitle),
-		input("description", "正文", discordgo.TextInputParagraph, "卡片里的主要文字，可以用 Markdown", f.Description, false, limitModalInput),
-		input("color", "左边的颜色条（例如 #5865F2）", discordgo.TextInputShort, hint, f.Color, false, 20),
-		input("footer", "页脚", discordgo.TextInputShort, hint, f.Footer, false, limitEmbedFooter),
+		input("description", "描述正文", discordgo.TextInputParagraph, "卡片的主体文字，支持 Markdown", f.Description, false, limitModalInput),
+		input("color", "左侧色条（如 #5865F2）", discordgo.TextInputShort, hint, f.Color, false, 20),
+		input("footer", "页脚文字", discordgo.TextInputShort, hint, f.Footer, false, limitEmbedFooter),
 		input("image", imageLabel, discordgo.TextInputShort, "https://...", f.Image, false, 1024),
 	}
 }
 
-const mentionHint = "可以用 Markdown。@ 人写 <@用户ID>，@ 身份组写 <@&身份组ID>，2000 字以内"
+const mentionHint = "支持 Markdown。提及要写成 <@用户ID> 或 <@&身份组ID>，最多 2000 字"
 
 // fetch 按「消息」参数取消息，并检查服务器、操作人看不看得到。editable 要求是 bot 自己发的。
 // 出问题时第二个返回值是给人看的原因。
 func fetch(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, in string, editable bool) (*discordgo.Message, string) {
 	ref, ok := parseMessageRef(in, i.ChannelID)
 	if !ok {
-		return nil, "❌ 看不出是哪条消息。\n\n**可以这样填：**\n• 消息链接：`https://discord.com/channels/服务器ID/频道ID/消息ID`（右键消息 → 复制消息链接）\n" +
-			"• `频道ID-消息ID`（开发者模式下右键消息 → 复制 ID）\n• 只填消息 ID（在当前频道里找）"
+		return nil, "❌ 无法识别消息定位信息。\n\n**支持的填写方式：**\n• 消息链接：`https://discord.com/channels/服务器ID/频道ID/消息ID`（右键消息 → 复制消息链接）\n" +
+			"• `频道ID-消息ID`（开启开发者模式后右键消息 → 复制消息ID）\n• 纯消息ID（会在当前频道查找）"
 	}
 	if ref.GuildID != "" && ref.GuildID != i.GuildID {
-		return nil, "❌ 这条消息在别的服务器，不能跨服务器操作。"
+		return nil, "❌ 这条消息不在本服务器，出于安全考虑不允许跨服务器操作。"
 	}
 	ch, err := rt.Channel(ctx, ref.ChannelID)
 	if err != nil || ch == nil || ch.GuildID != i.GuildID {
-		return nil, fmt.Sprintf("❌ 找不到频道 `%s`，或者 bot 看不到它。", ref.ChannelID)
+		return nil, fmt.Sprintf("❌ 找不到频道 `%s`，或机器人没有权限访问它。", ref.ChannelID)
 	}
 	if !visibleTo(ctx, rt, ch, i.Member.User.ID, i.Member.Roles) {
-		return nil, fmt.Sprintf("❌ 你看不到 <#%s>，不能动里面的消息。", ch.ID)
+		return nil, fmt.Sprintf("❌ 你没有查看 <#%s> 的权限，不能操作该频道内的消息。", ch.ID)
 	}
 	msg, err := rt.S.ChannelMessage(ch.ID, ref.MessageID, discordgo.WithContext(ctx))
 	if err != nil {
-		return nil, fmt.Sprintf("❌ <#%s> 里没有消息 `%s`（可能删了，或者链接里的频道不对）。", ch.ID, ref.MessageID)
+		return nil, fmt.Sprintf("❌ 在 <#%s> 里找不到消息 `%s`（可能已被删除，或链接里的频道不对）。", ch.ID, ref.MessageID)
 	}
 	msg.GuildID, msg.ChannelID = i.GuildID, ch.ID
 	if editable {
@@ -287,7 +287,7 @@ func fetch(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate
 		if err != nil {
 			return nil, fmt.Sprintf("❌ 没查到 <#%s> 的上级频道，确认不了它是不是留档频道，先不让编辑。过一会儿再试。", ch.ID)
 		}
-		if id, name := protectedChain(rt.Cfg, i.GuildID, chain); name != "" {
+		if id, name := protectedHere(rt, i.GuildID, chain); name != "" {
 			return nil, fmt.Sprintf("❌ %s，里面的 bot 消息是留档记录，不能编辑。", protectedWhere(ch.ID, id, name))
 		}
 	}
@@ -298,7 +298,7 @@ func notOurs(rt *core.Runtime, msg *discordgo.Message) string {
 	if rt.S.State != nil && rt.S.State.User != nil && msg.Author != nil && msg.Author.ID == rt.S.State.User.ID {
 		return ""
 	}
-	return "❌ 这条消息不是这个 bot 发的，改不了。\n\nDiscord 只让 bot 改自己发的消息；别的 bot、Webhook 或成员发的，只能他们自己改。"
+	return "❌ 这条消息不是由本机器人发出的，无法编辑。\n\nDiscord 只允许机器人编辑自己发出的消息。若消息由其他机器人 / Webhook / 用户发出，只能由对方修改。"
 }
 
 func editReply(rt *core.Runtime, i *discordgo.InteractionCreate, text string, comps []discordgo.MessageComponent, embeds []*discordgo.MessageEmbed) {
@@ -364,7 +364,7 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 		case subPush:
 			handlePush(ctx, rt, i)
 		default:
-			rt.ReplyEphemeral(i, "❌ 不认识这个子指令。")
+			rt.ReplyEphemeral(i, "❌ 未知的子指令。")
 		}
 	default:
 		return false
@@ -380,12 +380,12 @@ func picker(msg *discordgo.Message) (string, []discordgo.MessageComponent) {
 		body = fmt.Sprintf("%d 字", utf8.RuneCountInString(msg.Content))
 	}
 	lines := []string{
-		fmt.Sprintf("**消息：** [跳过去看](%s)　（<#%s>）", messageLink(msg.GuildID, msg.ChannelID, msg.ID), msg.ChannelID),
-		fmt.Sprintf("**现在有：** 正文 %s　|　嵌入卡片 %d 个", body, len(rich)),
-		"", "要改哪一部分？",
+		fmt.Sprintf("**目标消息：** [点击跳转](%s)　（<#%s>）", messageLink(msg.GuildID, msg.ChannelID, msg.ID), msg.ChannelID),
+		fmt.Sprintf("**当前构成：** 正文 %s　|　嵌入卡片 %d 个", body, len(rich)),
+		"", "请选择要修改的部分：",
 	}
 	if auto := len(msg.Embeds) - len(rich); auto > 0 {
-		lines = append(lines, "", fmt.Sprintf("ℹ️ 另外还有 %d 个 Discord 自动生成的链接预览，会跟着正文里的链接变，没法单独改。", auto))
+		lines = append(lines, "", fmt.Sprintf("ℹ️ 这条消息还有 %d 个由 Discord 自动生成的链接预览，它们跟随正文里的链接变化，不在可编辑范围内。", auto))
 	}
 	if len(msg.Components) > 0 {
 		lines = append(lines, "", "ℹ️ 这条消息带按钮，是功能面板的话，面板刷新时可能会盖掉你改的字。")
@@ -433,8 +433,8 @@ func (m *Module) editByID(ctx context.Context, rt *core.Runtime, i *discordgo.In
 }
 
 func showTextModal(rt *core.Runtime, i *discordgo.InteractionCreate, msg *discordgo.Message) {
-	showModal(rt, i, fmt.Sprintf("%s:%s:%s", mEditText, msg.ChannelID, msg.ID), "改正文",
-		input("content", "正文", discordgo.TextInputParagraph, "直接改下面的文字，可以用 Markdown；全删掉就是清空正文。", msg.Content, false, limitContent))
+	showModal(rt, i, fmt.Sprintf("%s:%s:%s", mEditText, msg.ChannelID, msg.ID), "编辑机器人消息正文",
+		input("content", "消息正文", discordgo.TextInputParagraph, "直接修改下面的文本，支持 Markdown。留空表示清空正文。", msg.Content, false, limitContent))
 }
 
 func showEmbedModal(rt *core.Runtime, i *discordgo.InteractionCreate, msg *discordgo.Message, index string) string {
@@ -444,11 +444,11 @@ func showEmbedModal(rt *core.Runtime, i *discordgo.InteractionCreate, msg *disco
 	if index != "new" {
 		n := atoi(index)
 		if n < 0 || n >= len(rich) {
-			return "❌ 找不到这张卡片了，消息可能刚被改过，重新用一次指令吧。"
+			return "❌ 找不到对应的嵌入卡片，消息可能已被改动，请重新执行指令。"
 		}
 		old, title = rich[n], fmt.Sprintf("编辑嵌入卡片 #%d", n+1)
 		if l := utf8.RuneCountInString(old.Description); l > limitModalInput {
-			return fmt.Sprintf("❌ 这张卡片的正文有 %d 字，弹窗最多 %d 字，没法在弹窗里改。\n\n可以先在随便哪个频道写好草稿，再用 `/管理 机器人消息 替换 目标消息:<链接> 来源消息:<草稿消息链接>` 整个换掉。", l, limitModalInput)
+			return fmt.Sprintf("❌ 该嵌入卡片的描述有 %d 字，超过模态窗口 %d 字的上限，无法在弹窗里编辑。\n\n请改用：`/管理 机器人消息 替换 目标消息:<链接> 来源消息:<草稿消息链接>`（先在任意频道写好草稿消息，再整体替换）。", l, limitModalInput)
 		}
 	}
 	showModal(rt, i, fmt.Sprintf("%s:%s:%s:%s", mEditEmbed, msg.ChannelID, msg.ID, index), title, embedRows(old, true)...)
@@ -491,7 +491,7 @@ func (m *Module) HandleComponent(ctx context.Context, rt *core.Runtime, i *disco
 	}
 	switch {
 	case !modal && id == bCancel:
-		respond(rt, i, discordgo.InteractionResponseUpdateMessage, &discordgo.InteractionResponseData{Content: "不改了。", Components: []discordgo.MessageComponent{}})
+		respond(rt, i, discordgo.InteractionResponseUpdateMessage, &discordgo.InteractionResponseData{Content: "已取消。", Components: []discordgo.MessageComponent{}})
 	case !modal && (parts[0] == bPickText || parts[0] == bPickEmbed):
 		m.onPick(ctx, rt, i, parts[0], arg(1), arg(2), arg(3))
 	case modal && parts[0] == mEditText:
@@ -561,10 +561,10 @@ func (m *Module) submitText(ctx context.Context, rt *core.Runtime, i *discordgo.
 	content := modalValues(i)["content"]
 	switch {
 	case content == msg.Content:
-		stop(rt, i, rearchive, "ℹ️ 正文跟原来一样，没改。")
+		stop(rt, i, rearchive, "ℹ️ 正文没有变化，未做任何改动。")
 		return
 	case content == "" && len(richEmbeds(msg.Embeds)) == 0 && len(msg.Attachments) == 0:
-		stop(rt, i, rearchive, "❌ 消息不能改成全空的（Discord 不允许没有正文、卡片和附件的消息）。")
+		stop(rt, i, rearchive, "❌ 不能把消息改成完全空白（Discord 不允许既无正文、又无嵌入卡片和附件的消息）。")
 		return
 	}
 	propose(ctx, rt, i, &core.Action{Kind: kindEdit, ChannelID: chID, Messages: []string{msgID}},
@@ -585,12 +585,12 @@ func (m *Module) submitEmbed(ctx context.Context, rt *core.Runtime, i *discordgo
 	var old *discordgo.MessageEmbed
 	if !isNew {
 		if n = atoi(index); n < 0 || n >= len(embeds) {
-			stop(rt, i, rearchive, "❌ 这张卡片已经没了，消息可能刚被改过，重新用一次指令吧。")
+			stop(rt, i, rearchive, "❌ 目标嵌入卡片已不存在，消息可能刚被改动，请重新执行指令。")
 			return
 		}
 		old = embeds[n]
 	} else if len(embeds) >= limitEmbeds {
-		stop(rt, i, rearchive, fmt.Sprintf("❌ 一条消息最多 %d 张卡片。", limitEmbeds))
+		stop(rt, i, rearchive, fmt.Sprintf("❌ 一条消息最多只能有 %d 个嵌入卡片。", limitEmbeds))
 		return
 	}
 	f := formOf(modalValues(i))
@@ -602,11 +602,11 @@ func (m *Module) submitEmbed(ctx context.Context, rt *core.Runtime, i *discordgo
 	act := actEditEmbed
 	switch {
 	case f.wouldBeEmpty(old) && isNew:
-		stop(rt, i, rearchive, "ℹ️ 什么都没填，没加卡片。")
+		stop(rt, i, rearchive, "ℹ️ 所有字段都是空的，未新增卡片。")
 		return
 	case f.wouldBeEmpty(old):
 		if len(embeds) == 1 && msg.Content == "" && len(msg.Attachments) == 0 {
-			stop(rt, i, rearchive, "❌ 删了这张卡片消息就全空了，Discord 不允许。先给消息加点正文，或者直接删掉整条消息。")
+			stop(rt, i, rearchive, "❌ 删除这张卡片后消息会变成完全空白，Discord 不允许。请先给消息补一段正文，或直接删除整条消息。")
 			return
 		}
 		embeds, act = append(embeds[:n:n], embeds[n+1:]...), actDeleteEmbed
@@ -636,10 +636,10 @@ func sendTarget(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionC
 	if link := strings.TrimSpace(o.String(optLink)); link != "" {
 		g, ch, ok := parseChannelRef(link)
 		if !ok {
-			return "", "❌ 看不懂「帖子或频道」填的是什么。\n\n**可以这样填：**\n• 帖子或频道的链接：右键帖子 → 复制链接\n• `<#频道ID>` 这样的频道提及\n• 只填频道 ID 或帖子 ID（开发者模式下右键 → 复制 ID）"
+			return "", "❌ 无法识别「帖子或频道」的填写内容。\n\n**支持的写法：**\n• 帖子/频道链接：右键论坛帖或子区 → 复制链接\n• `<#频道ID>` 形式的频道提及\n• 纯频道ID / 帖子ID（开发者模式下右键 → 复制ID）"
 		}
 		if g != "" && g != i.GuildID {
-			return "", "❌ 这个频道在别的服务器，不能跨服务器发。"
+			return "", "❌ 目标不在本服务器，出于安全考虑不允许跨服务器发送。"
 		}
 		id = ch
 	} else if c := o.ID(optChannel); c != "" {
@@ -647,13 +647,13 @@ func sendTarget(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionC
 	}
 	ch, err := rt.Channel(ctx, id)
 	if err != nil || ch == nil || ch.GuildID != i.GuildID {
-		return "", fmt.Sprintf("❌ 找不到频道或帖子 `%s`，可能删了，或者 bot 看不到。", id)
+		return "", fmt.Sprintf("❌ 找不到频道或帖子 `%s`，可能已被删除，或机器人没有权限访问它。", id)
 	}
 	if !textLike(ch.Type) {
-		return "", "❌ 只能发到文字频道或帖子里。"
+		return "", "❌ 目标必须是文字频道 / 子区。"
 	}
 	if !visibleTo(ctx, rt, ch, i.Member.User.ID, i.Member.Roles) {
-		return "", fmt.Sprintf("❌ 你看不到 <#%s>。", ch.ID)
+		return "", fmt.Sprintf("❌ 你没有查看 <#%s> 的权限。", ch.ID)
 	}
 	return ch.ID, ""
 }
@@ -661,22 +661,22 @@ func sendTarget(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionC
 // source 取「来源消息」的文字和卡片。
 func source(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, in string) (snapshot, string, string) {
 	if strings.TrimSpace(in) == "" {
-		return snapshot{}, "", "❌ 选了「照搬另一条消息」，还要填「来源消息」。"
+		return snapshot{}, "", "❌ 形式选择了「复制另一条消息的内容」，请同时填写「来源消息」。"
 	}
 	src, why := fetch(ctx, rt, i, in, false)
 	if why != "" {
-		return snapshot{}, "", "来源消息读不出来：\n" + why
+		return snapshot{}, "", "来源消息读取失败：\n" + why
 	}
 	s := snapshotOf(src)
 	if s.empty() {
-		return s, "", "❌ 来源消息里没有文字也没有卡片（只有附件或贴纸的不行，附件不会被复制）。"
+		return s, "", "❌ 来源消息没有任何文字或嵌入卡片内容（纯附件/贴纸无法作为来源，附件不会被复制）。"
 	}
 	if l := utf8.RuneCountInString(s.Content); l > limitContent {
-		return s, "", fmt.Sprintf("❌ 来源消息正文 %d 字，最多 %d 字。", l, limitContent)
+		return s, "", fmt.Sprintf("❌ 来源消息正文 %d 字，超过 %d 字上限。", l, limitContent)
 	}
 	note := "来源消息：" + messageLink(i.GuildID, src.ChannelID, src.ID)
 	if n := len(src.Attachments); n > 0 {
-		note += fmt.Sprintf("\n⚠️ 来源消息里的 %d 个附件没复制过来。", n)
+		note += fmt.Sprintf("\n⚠️ 来源消息的 %d 个附件未被复制。", n)
 	}
 	return s, note, ""
 }
@@ -709,10 +709,10 @@ func (m *Module) cmdSend(ctx context.Context, rt *core.Runtime, i *discordgo.Int
 		propose(ctx, rt, i, &core.Action{Kind: sendKind(ping), ChannelID: chID},
 			payload{Op: opSend, Act: actSend, Content: s.Content, Embeds: s.Embeds, Note: note})
 	case modeEmbed:
-		showModal(rt, i, fmt.Sprintf("%s:%s:%s", mSendEmbed, chID, flagPing), "让 bot 发一张卡片", embedRows(nil, false)...)
+		showModal(rt, i, fmt.Sprintf("%s:%s:%s", mSendEmbed, chID, flagPing), "用机器人发送嵌入卡片", embedRows(nil, false)...)
 	default:
-		showModal(rt, i, fmt.Sprintf("%s:%s:%s", mSendText, chID, flagPing), "让 bot 发消息",
-			input("content", "正文", discordgo.TextInputParagraph, mentionHint, "", true, limitContent))
+		showModal(rt, i, fmt.Sprintf("%s:%s:%s", mSendText, chID, flagPing), "用机器人发送消息",
+			input("content", "消息正文", discordgo.TextInputParagraph, mentionHint, "", true, limitContent))
 	}
 }
 
@@ -736,7 +736,7 @@ func (m *Module) submitSend(ctx context.Context, rt *core.Runtime, i *discordgo.
 	if !may(rt, i, sendKind(ping)) {
 		return
 	}
-	p, why := body(i, embed, "❌ 正文不能是空的。")
+	p, why := body(i, embed, "❌ 消息正文不能为空。")
 	if why != "" {
 		rt.ReplyEphemeral(i, why)
 		return
@@ -782,20 +782,20 @@ func (m *Module) cmdThread(ctx context.Context, rt *core.Runtime, i *discordgo.I
 	}
 	forum, err := rt.Channel(ctx, o.ID(optForum))
 	if err != nil || !isForum(forum) || forum.GuildID != i.GuildID {
-		rt.ReplyEphemeral(i, "❌ 只能在论坛或媒体频道发帖。")
+		rt.ReplyEphemeral(i, "❌ 目标必须是论坛频道或媒体频道。")
 		return
 	}
 	if !visibleTo(ctx, rt, forum, i.Member.User.ID, i.Member.Roles) {
-		rt.ReplyEphemeral(i, fmt.Sprintf("❌ 你看不到 <#%s>。", forum.ID))
+		rt.ReplyEphemeral(i, fmt.Sprintf("❌ 你没有查看 <#%s> 的权限。", forum.ID))
 		return
 	}
 	title := strings.TrimSpace(o.String(optTitle))
 	if title == "" {
-		rt.ReplyEphemeral(i, "❌ 帖子标题不能是空的。")
+		rt.ReplyEphemeral(i, "❌ 帖子标题不能为空。")
 		return
 	}
 	if l := utf8.RuneCountInString(title); l > limitTitle {
-		rt.ReplyEphemeral(i, fmt.Sprintf("❌ 帖子标题最多 %d 字，现在 %d 字。", limitTitle, l))
+		rt.ReplyEphemeral(i, fmt.Sprintf("❌ 帖子标题最长 %d 字，当前 %d 字。", limitTitle, l))
 		return
 	}
 	tags, err := resolveTags(forum, o.String(optTags))
@@ -814,10 +814,10 @@ func (m *Module) cmdThread(ctx context.Context, rt *core.Runtime, i *discordgo.I
 			payload{Op: opThread, Act: actThread, Content: s.Content, Embeds: s.Embeds, Title: title, Tags: tags, Note: note})
 	case modeEmbed:
 		m.stash(i.ID, forumState{ForumID: forum.ID, Title: title, Tags: tags, Ping: ping})
-		showModal(rt, i, mForumEmbed+":"+i.ID, "开帖（卡片）", embedRows(nil, false)...)
+		showModal(rt, i, mForumEmbed+":"+i.ID, "发布论坛帖子（卡片）", embedRows(nil, false)...)
 	default:
 		m.stash(i.ID, forumState{ForumID: forum.ID, Title: title, Tags: tags, Ping: ping})
-		showModal(rt, i, mForumText+":"+i.ID, "开帖",
+		showModal(rt, i, mForumText+":"+i.ID, "发布论坛帖子",
 			input("content", "首楼正文", discordgo.TextInputParagraph, mentionHint, "", true, limitContent))
 	}
 }
@@ -828,13 +828,13 @@ func (m *Module) submitForum(ctx context.Context, rt *core.Runtime, i *discordgo
 	}
 	st, ok := m.take(key)
 	if !ok {
-		rt.ReplyEphemeral(i, "❌ 这次发帖过期了（超过 20 分钟，或者 bot 重启过），重新用一次 `/管理 机器人消息 发帖`。")
+		rt.ReplyEphemeral(i, "❌ 本次发帖会话已过期（超过 20 分钟，或 bot 重启过），请重新执行 `/管理 机器人消息 发帖`。")
 		return
 	}
 	if !may(rt, i, sendKind(st.Ping)) {
 		return
 	}
-	p, why := body(i, embed, "❌ 首楼不能是空的。")
+	p, why := body(i, embed, "❌ 首楼正文不能为空。")
 	if why != "" {
 		rt.ReplyEphemeral(i, why)
 		return
@@ -892,7 +892,7 @@ func (m *Module) cmdReplace(ctx context.Context, rt *core.Runtime, i *discordgo.
 		return
 	}
 	if ref, ok := parseMessageRef(o.String(optSource), i.ChannelID); ok && ref.MessageID == target.ID {
-		rt.ReplyEphemeral(i, "❌ 目标消息和来源消息填的是同一条。")
+		rt.ReplyEphemeral(i, "❌ 目标消息和来源消息是同一条。")
 		return
 	}
 	s, note, why := source(ctx, rt, i, o.String(optSource))
@@ -920,13 +920,13 @@ func (m *Module) cmdUndo(ctx context.Context, rt *core.Runtime, i *discordgo.Int
 		rt.ReplyEphemeral(i, "❌ 读改动记录失败："+err.Error())
 		return
 	case last == nil:
-		rt.ReplyEphemeral(i, "ℹ️ 这条消息没有经这里改过，没东西可撤销。")
+		rt.ReplyEphemeral(i, "ℹ️ 这条消息没有由本模块产生的改动记录，无法撤销。")
 		return
 	case !last.HasBefore:
-		rt.ReplyEphemeral(i, "ℹ️ 这条消息发出来以后还没改过，没有上一版。")
+		rt.ReplyEphemeral(i, "ℹ️ 这条消息是通过本模块发出的，还没有被编辑过，没有可回退的版本。")
 		return
 	case last.Before.empty() && len(msg.Attachments) == 0:
-		rt.ReplyEphemeral(i, "❌ 上一版是空的，退回去消息就全空了，不能退。")
+		rt.ReplyEphemeral(i, "❌ 上一版内容为空，无法回退（会得到一条完全空白的消息）。")
 		return
 	}
 	propose(ctx, rt, i, &core.Action{Kind: kindEdit, ChannelID: msg.ChannelID, Messages: []string{msg.ID}},
@@ -956,24 +956,24 @@ func (m *Module) cmdHistory(ctx context.Context, rt *core.Runtime, i *discordgo.
 		return
 	}
 	if len(list) == 0 {
-		rt.ReplyEphemeral(i, "ℹ️ 这条消息在这里还没有记录。")
+		rt.ReplyEphemeral(i, "ℹ️ 这条消息还没有由本模块产生的操作记录。")
 		return
 	}
 	e := &discordgo.MessageEmbed{
-		Title:       "📜 改动记录",
+		Title:       "📜 消息改动记录",
 		Color:       0x5865F2,
-		Description: fmt.Sprintf("消息：[跳过去看](%s)　（最近 %d 次，新的在前）", messageLink(i.GuildID, msg.ChannelID, msg.ID), len(list)),
-		Footer:      &discordgo.MessageEmbedFooter{Text: "「/管理 机器人消息 撤销」只退回最近一次"},
+		Description: fmt.Sprintf("目标消息：[点击跳转](%s)　（最近 %d 条，从新到旧）", messageLink(i.GuildID, msg.ChannelID, msg.ID), len(list)),
+		Footer:      &discordgo.MessageEmbedFooter{Text: "「/管理 机器人消息 撤销」只会回退最近一次改动"},
 		Timestamp:   time.Now().Format(time.RFC3339),
 	}
 	for _, r := range list {
-		before := "（没有正文）"
+		before := "（无正文）"
 		if r.Before.Content != "" {
 			before = strings.ReplaceAll(truncate(r.Before.Content, 200), "```", "ˋˋˋ")
 		}
 		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{
 			Name:  fmt.Sprintf("#%d　%s", r.ID, actLabel(r.Action)),
-			Value: fmt.Sprintf("<@%s>　<t:%d:f>\n改之前的正文：```\n%s\n```", r.EditorID, r.CreatedAt.Unix(), before),
+			Value: fmt.Sprintf("操作人：<@%s>　时间：<t:%d:f>\n改动前正文：```\n%s\n```", r.EditorID, r.CreatedAt.Unix(), before),
 		})
 	}
 	editReply(rt, i, "", nil, []*discordgo.MessageEmbed{e})

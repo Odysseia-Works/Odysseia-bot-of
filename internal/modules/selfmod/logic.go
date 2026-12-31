@@ -136,6 +136,9 @@ func (r rules) threshold(v *Vote, t time.Time) int {
 
 type stepKind int
 
+// lateExecute 投票截止后多久以内，够票但还没执行的照样执行。
+const lateExecute = 5 * time.Minute
+
 const (
 	stepNone        stepKind = iota // 什么都不做
 	stepTargetGone                  // 删除投票的目标消息已经没了：结束
@@ -177,7 +180,9 @@ func (r rules) decide(v *Vote, count int, targetExists bool, now time.Time) plan
 	}
 	th := r.threshold(v, now)
 	reached := count >= th
-	if !now.Before(v.EndAt) {
+	// 最后一轮清点之后才够票的，到期这一轮补执行，下一轮再结算；停机太久的不补，结算时写明没执行。
+	late := reached && !v.Executed && now.Sub(v.EndAt) <= lateExecute
+	if !now.Before(v.EndAt) && !late {
 		p.Kind = stepExpire
 		p.Reached = reached
 		if reached && v.Type == typeSerious && v.Executed {

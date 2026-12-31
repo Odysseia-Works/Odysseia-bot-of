@@ -59,7 +59,7 @@ func (rt *Runtime) evaluate(ctx context.Context, h Handler, a *Action, actor pol
 	return d, nil
 }
 
-// ExtraWidePurge 冲水操作 Extra 里的键：范围大（很多频道、选了类别、往前删很久），和全服一样要别的管理同意。
+// ExtraWidePurge 冲水操作 Extra 里的键：会删到一个月以前的消息，要不要别的管理同意看 approval.escalate 的 purge_all_guild。
 const ExtraWidePurge = "wide"
 
 // escalateKey 这个操作是不是删了恢复不了的特殊情形（见 config.Approval.Escalate）。
@@ -67,12 +67,12 @@ const ExtraWidePurge = "wide"
 func escalateKey(a *Action) string {
 	key := config.EscalateActions[a.Kind]
 	switch key {
-	case "ban_delete_messages", "kick_delete_messages":
+	case "ban_delete_messages", "ban_batch_delete_messages", "kick_delete_messages":
 		if d := a.Extra["delete_days"]; d != "" && d != "0" {
 			return key
 		}
 	case "purge_all_guild":
-		if a.Extra["all_guild"] == "1" || a.Extra[ExtraWidePurge] == "1" {
+		if a.Extra[ExtraWidePurge] == "1" {
 			return key
 		}
 	}
@@ -82,7 +82,7 @@ func escalateKey(a *Action) string {
 // escalate 特殊情形改成要 n 位别的管理同意（能力表要的人数更多就照能力表）。
 // 发起、确认、最后一票时都会重新算，所以三处结果一致。
 func escalate(cfg *config.Config, a *Action, d *policy.Decision) {
-	n := cfg.Approval.Escalate[escalateKey(a)]
+	n, _ := cfg.Approval.EscalateNeed(escalateKey(a))
 	if n <= 0 {
 		return
 	}
@@ -306,7 +306,14 @@ func (rt *Runtime) onConfirm(ctx context.Context, i *discordgo.InteractionCreate
 		}
 		_ = rt.Store.Log(ctx, id, a.ActorID, "confirmed_wait_approval", nil)
 		if err := rt.postApprovalCard(a, h); err != nil {
-			rt.Log.Error("发待批准卡失败", "err", err)
+			// 卡没发出去就没人能批：作废并说清楚，不能还回「已提交」
+			rt.Log.Error("发待批准卡失败", "action", id, "err", err)
+			why := "待批准卡发不出去：" + ExplainError(err)
+			_ = rt.Store.Transition(ctx, id, store.StatusApproval, store.StatusFailed, "", why, time.Time{})
+			_ = rt.Store.Log(ctx, id, a.ActorID, "failed", why)
+			rt.AuditResult(a, "", "❌ "+why)
+			rt.replaceReply(i, "❌ 没有提交，"+why+"。请稍后重新发起，还是不行请联系超管。")
+			return
 		}
 		who := "另一位管理"
 		if a.Need > 1 {
@@ -326,11 +333,11 @@ func (rt *Runtime) onConfirm(ctx context.Context, i *discordgo.InteractionCreate
 }
 
 func (rt *Runtime) postApprovalCard(a *Action, h Handler) error {
-	g := rt.Cfg.Guild(a.GuildID)
-	if g == nil || g.Channels["approval"] == "" {
+	ch := rt.approvalChannel(a.GuildID)
+	if ch == "" {
 		return errors.New("没有配置审批频道（channels.approval）")
 	}
-	_, err := rt.S.ChannelMessageSendComplex(g.Channels["approval"], &discordgo.MessageSend{
+	_, err := rt.S.ChannelMessageSendComplex(ch, &discordgo.MessageSend{
 		Embeds: []*discordgo.MessageEmbed{rt.approvalCard(a, h, nil)},
 		Components: buttons(
 			discordgo.Button{Label: "批准", Style: discordgo.DangerButton, CustomID: btnApprove + a.ID},
@@ -341,9 +348,40 @@ func (rt *Runtime) postApprovalCard(a *Action, h Handler) error {
 	return err
 }
 
+// approvalChannel 待批准卡发到哪：发起的服务器自己的审批频道，没配就用主服的（卡区没有单独的审批频道）。
+func (rt *Runtime) approvalChannel(guildID string) string {
+	if ch := rt.ApprovalChannel(guildID); ch != "" {
+		return ch
+	}
+	if g := rt.Cfg.PrimaryGuild(); g != nil {
+		return rt.ApprovalChannel(g.ID)
+	}
+	return ""
+}
+
+// ApprovalChannel 这个服务器自己的审批频道：运行时换过就用换过的，否则用配置里的；没配返回空。
+func (rt *Runtime) ApprovalChannel(guildID string) string {
+	g := rt.Cfg.Guild(guildID)
+	if g == nil || g.Channels["approval"] == "" {
+		return ""
+	}
+	if ch, ok := rt.approvalMoved.Load(g.ID); ok {
+		return ch.(string)
+	}
+	return g.Channels["approval"]
+}
+
+// MoveApproval 不改配置，运行时把审批频道换到另一个频道。已经发出去的卡留在原处，照样能点。
+func (rt *Runtime) MoveApproval(guildID, channelID string) {
+	rt.approvalMoved.Store(guildID, channelID)
+}
+
 // approvalCard 待批准卡。got 是目前已批准的人。
 func (rt *Runtime) approvalCard(a *Action, h Handler, got []string) *discordgo.MessageEmbed {
 	lines := append([]string{fmt.Sprintf("发起人：<@%s>", a.ActorID)}, h.Describe(rt, a)...)
+	if g := rt.Cfg.Guild(a.GuildID); g != nil && !g.Primary {
+		lines = append(lines, "服务器："+rt.Cfg.Name(g.ID)) // 分服的操作也发到主服审批频道，写明在哪执行
+	}
 	need := max(1, a.Need)
 	note := "发起人自己不能批准。"
 	if need > 1 {
@@ -400,8 +438,12 @@ func (rt *Runtime) onApprove(ctx context.Context, i *discordgo.InteractionCreate
 	if need := max(1, a.Need); need > 1 {
 		got, err := rt.Store.AddApproval(ctx, id, m.User.ID)
 		if errors.Is(err, store.ErrAlreadyApproved) {
-			rt.followup(i, "你已经批准过了，等其他管理。")
-			return
+			// 票数够了、但上次最后一步没走完（比如查人时 Discord 出错）：再点一次接着执行
+			got, err = rt.Store.Approvals(ctx, id)
+			if err == nil && len(got) < need {
+				rt.followup(i, "你已经批准过了，等其他管理。")
+				return
+			}
 		}
 		if err != nil {
 			rt.followup(i, "记录批准失败："+err.Error())
@@ -421,7 +463,8 @@ func (rt *Runtime) onApprove(ctx context.Context, i *discordgo.InteractionCreate
 			if u == m.User.ID {
 				continue // 点按钮的人上面刚查过
 			}
-			s, err := rt.Subject(ctx, a.GuildID, u)
+			// 查点按钮所在的服务器：批准人是在那里点的，分服发起的操作不能拿分服的身份组去判断
+			s, err := rt.Subject(ctx, i.GuildID, u)
 			if err != nil {
 				rt.followup(i, "查批准人失败，请稍后再点："+ExplainError(err))
 				return
@@ -448,19 +491,23 @@ func (rt *Runtime) onApprove(ctx context.Context, i *discordgo.InteractionCreate
 	// 发起人现在是否还有权限（可能已经卸任）
 	actor, err := rt.Subject(ctx, a.GuildID, a.ActorID)
 	if err != nil {
-		rt.followup(i, "查发起人失败："+err.Error())
+		rt.followup(i, "查发起人失败，请稍后再点一次「批准」："+ExplainError(err))
 		return
 	}
 	d, err := rt.evaluate(ctx, h, a, actor)
-	if err != nil || !d.Allowed {
+	if err != nil {
+		// 多半是 Discord 临时出错：不作废，已有的批准都留着
+		rt.followup(i, "执行前检查没通过，操作还留着，可以稍后再点一次「批准」："+ExplainError(err))
+		return
+	}
+	if !d.Allowed {
 		reason := "发起人现在已没有这个权限"
-		if err != nil {
-			reason = err.Error()
-		} else if d.Reason != "" {
+		if d.Reason != "" {
 			reason = d.Reason
 		}
 		_ = rt.Store.Transition(ctx, id, store.StatusApproval, store.StatusCanceled, m.User.ID, reason, time.Time{})
 		rt.finishApprovalCardEdit(i, a, h, "❌ 不能执行："+reason)
+		rt.DM(a.ActorID, fmt.Sprintf("你发起的「%s」批准时没能执行，已取消：%s。操作编号 %s。", config.ActionLabel(a.Kind), reason, a.ID))
 		return
 	}
 	if err := rt.Store.Transition(ctx, id, store.StatusApproval, store.StatusRunning, m.User.ID, "", time.Time{}); err != nil {
@@ -613,6 +660,10 @@ func (rt *Runtime) ExpireLoop(ctx context.Context) {
 			}
 			for _, a := range list {
 				_ = rt.Store.Log(ctx, a.ID, a.ActorID, "expired", nil)
+				if a.Status == store.StatusApproval { // 只等本人确认的卡（10 分钟）过期不用提醒
+					rt.DM(a.ActorID, fmt.Sprintf("你发起的「%s」在 %s 内没凑够批准，已过期，没有执行。还需要的话请重新发起。操作编号 %s。",
+						config.ActionLabel(a.Kind), config.HumanDuration(rt.Cfg.Approval.ApproveTTL.D()), a.ID))
+				}
 			}
 		}
 	}
@@ -653,6 +704,23 @@ func (rt *Runtime) replaceReply(i *discordgo.InteractionCreate, text string) {
 func (rt *Runtime) followup(i *discordgo.InteractionCreate, text string) {
 	_, _ = rt.S.FollowupMessageCreate(i.Interaction, false, &discordgo.WebhookParams{Content: text, Flags: discordgo.MessageFlagsEphemeral,
 		AllowedMentions: &discordgo.MessageAllowedMentions{}})
+}
+
+// ExtraNoNotice 写在 Action.Extra 里：处罚成功后不在发起频道发那句公开提示（公示区、留痕区照常）。
+const ExtraNoNotice = "no_notice"
+
+// CheckAction 用 a.ActorID 现在的身份组走一遍能力表，只查不做、不留日志。
+// 返回的 Approval、Rule.Approvals 是照能力表和特殊情形算出来还要几位别的管理同意，由调用方自己拦。
+func (rt *Runtime) CheckAction(ctx context.Context, a *Action) (policy.Decision, error) {
+	h, ok := HandlerFor(a.Kind)
+	if !ok {
+		return policy.Decision{Reason: "这个功能还没做好"}, nil
+	}
+	actor, err := rt.Subject(ctx, a.GuildID, a.ActorID)
+	if err != nil {
+		return policy.Decision{}, err
+	}
+	return rt.evaluate(ctx, h, a, actor)
 }
 
 // RunApproved 执行一个已经在别处通过审核的操作（比如身份组申请投票够票），没有交互可回应。

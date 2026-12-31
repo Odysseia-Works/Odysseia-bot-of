@@ -340,16 +340,16 @@ func applyEdit(c exportConfig, x map[string]string) (exportConfig, string, error
 	next := exportConfig{ForumIDs: slices.Clone(c.ForumIDs)}
 	if x["op"] == "remove" {
 		if !slices.Contains(next.ForumIDs, id) {
-			return c, "", fmt.Errorf("导出列表里没有 `%s` 这个论坛。", id)
+			return c, "", fmt.Errorf("导出列表中没有论坛 ID `%s`。", id)
 		}
 		next.ForumIDs = slices.DeleteFunc(next.ForumIDs, func(v string) bool { return v == id })
-		return next, fmt.Sprintf("移除了论坛 `%s`，现在还有 **%d** 个。", id, len(next.ForumIDs)), nil
+		return next, fmt.Sprintf("已移除论坛 `%s`。当前剩余 **%d** 个论坛。", id, len(next.ForumIDs)), nil
 	}
 	if slices.Contains(next.ForumIDs, id) {
-		return c, fmt.Sprintf("**%s / %s**（`%s`）本来就在导出列表里了。", x["guild_name"], x["forum_name"], id), nil
+		return c, fmt.Sprintf("**%s / %s**（`%s`）已经在导出列表中。", x["guild_name"], x["forum_name"], id), nil
 	}
 	next.ForumIDs = append(next.ForumIDs, id)
-	return next, fmt.Sprintf("加好了：**%s / %s**（`%s`），现在一共 **%d** 个论坛。", x["guild_name"], x["forum_name"], id, len(next.ForumIDs)), nil
+	return next, fmt.Sprintf("已加入论坛 **%s / %s**（`%s`）。当前共 **%d** 个论坛。", x["guild_name"], x["forum_name"], id, len(next.ForumIDs)), nil
 }
 
 // ---- 列表 ----
@@ -388,7 +388,7 @@ func errorSummary(errs []string) string {
 	if len(errs) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("\n\n⚠️ 有 %d 个论坛没导出来：\n%s", len(errs), bulletList(errs))
+	return fmt.Sprintf("\n\n⚠️ 有 %d 个论坛未成功导出：\n%s", len(errs), bulletList(errs))
 }
 
 func bulletList(xs []string) string {

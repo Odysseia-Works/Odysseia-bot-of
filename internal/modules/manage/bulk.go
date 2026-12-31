@@ -42,26 +42,26 @@ var userIDRe = regexp.MustCompile(`^[1-9]\d{16,19}$`)
 // parseIDs 解析「用户id列表」：英文逗号分隔，去重，最多 200 个。inputCount 是去重前的个数。
 func parseIDs(value string) (ids []string, inputCount int, err error) {
 	if strings.TrimSpace(value) == "" {
-		return nil, 0, errors.New("你还没填用户 ID。")
+		return nil, 0, errors.New("用户ID列表不能为空。")
 	}
 	if len([]rune(value)) > maxInputLen {
-		return nil, 0, fmt.Errorf("用户 ID 一共最多 %d 个字符。", maxInputLen)
+		return nil, 0, fmt.Errorf("用户ID列表不能超过 %d 字符。", maxInputLen)
 	}
 	tokens := strings.Split(value, ",")
 	for n, t := range tokens {
 		t = strings.TrimSpace(t)
 		if !userIDRe.MatchString(t) {
-			return nil, 0, fmt.Errorf("第 %d 个不是有效的用户 ID：每个都要是 17–20 位数字，用英文逗号隔开，中间不能留空。", n+1)
+			return nil, 0, fmt.Errorf("第 %d 项不是合法的 Discord 用户 ID（仅接受 17–20 位十进制 Snowflake，以英文逗号分隔，不能有空项）。", n+1)
 		}
 		if _, perr := strconv.ParseUint(t, 10, 64); perr != nil {
-			return nil, 0, fmt.Errorf("第 %d 个不是有效的用户 ID：每个都要是 17–20 位数字，用英文逗号隔开，中间不能留空。", n+1)
+			return nil, 0, fmt.Errorf("第 %d 项不是合法的 Discord 用户 ID（仅接受 17–20 位十进制 Snowflake，以英文逗号分隔，不能有空项）。", n+1)
 		}
 		if !slices.Contains(ids, t) {
 			ids = append(ids, t)
 		}
 	}
 	if len(ids) > maxBulkIDs {
-		return nil, 0, fmt.Errorf("去掉重复后还有 %d 人，一次最多 %d 人。", len(ids), maxBulkIDs)
+		return nil, 0, fmt.Errorf("去重后 %d 人，单次最多 %d 人。", len(ids), maxBulkIDs)
 	}
 	return ids, len(tokens), nil
 }
@@ -78,22 +78,22 @@ func opLabel(op string) string {
 func roleProblem(role *discordgo.Role, guildID string, botTop, actorTop int, reserved map[string]string) string {
 	switch {
 	case role == nil:
-		return "找不到这个身份组。"
+		return "目标身份组不存在。"
 	case role.ID == guildID:
-		return "不能对 @everyone 操作。"
+		return "禁止操作 @everyone。"
 	case role.Managed:
-		return "这是 Discord 托管的身份组，不能操作。"
+		return "禁止操作 Discord 托管身份组。"
 	case role.Permissions&discordgo.PermissionAdministrator != 0:
-		return "这个身份组带管理员（Administrator）权限，不能操作。"
+		return "禁止操作拥有 Administrator 权限的身份组。"
 	}
 	if why := reserved[role.ID]; why != "" {
 		return why
 	}
 	if role.Position >= actorTop {
-		return "这个身份组不比你的最高身份组低，不能操作（服主也一样）。"
+		return "目标身份组高于或等于操作者最高身份组（所有者也不豁免）。"
 	}
 	if role.Position >= botTop {
-		return "这个身份组不比 bot 的最高身份组低，bot 改不了。"
+		return "目标身份组高于或等于 Bot 最高身份组。"
 	}
 	return ""
 }
@@ -103,17 +103,17 @@ func roleProblem(role *discordgo.Role, guildID string, botTop, actorTop int, res
 func reservedRoles(cfg *config.Config, guildID string, ruleRoles []string) map[string]string {
 	out := map[string]string{}
 	if g := cfg.Guild(guildID); g != nil && g.Roles["warned"] != "" {
-		out[g.Roles["warned"]] = "这是处罚用的警告身份组，不能批量操作。"
+		out[g.Roles["warned"]] = "该身份组是处罚警告身份组，拒绝批量操作。"
 	}
 	for id := range cfg.RoleApply {
-		out[id] = "这个身份组由自助领取或自动回收在管，不能批量操作。"
+		out[id] = "该身份组由自助身份组或生命周期机制管理，拒绝批量操作。"
 	}
 	for _, id := range ruleRoles {
-		out[id] = "这个身份组由自助领取或自动回收在管，不能批量操作。"
+		out[id] = "该身份组由自助身份组或生命周期机制管理，拒绝批量操作。"
 	}
 	if cfg.FourWord.Enabled() {
-		out[cfg.FourWord.NormalRole] = "这是四字的正常身份组，不能批量操作。"
-		out[cfg.FourWord.PenaltyRole] = "这是四字的处罚身份组，不能批量操作。"
+		out[cfg.FourWord.NormalRole] = "该身份组是四字的正常身份组，拒绝批量操作。"
+		out[cfg.FourWord.PenaltyRole] = "该身份组是四字的处罚身份组，拒绝批量操作。"
 	}
 	return out
 }
@@ -145,13 +145,13 @@ func checkRole(ctx context.Context, rt *core.Runtime, guildID, roleID, actorID s
 		return fmt.Errorf("查成员失败：%s", core.ExplainError(err))
 	}
 	if actor == nil {
-		return errors.New("发起人已经不在服务器里了。")
+		return errors.New("操作者已经不在服务器里。")
 	}
 	botTop := 1 << 30
 	if rt.S.State != nil && rt.S.State.User != nil {
 		bot, err := rt.Member(ctx, guildID, rt.S.State.User.ID)
 		if err != nil || bot == nil {
-			return errors.New("查不到 bot 自己的身份组，先不操作。")
+			return errors.New("查不到 Bot 自己的身份组，已拒绝操作。")
 		}
 		botTop = topPosition(roles, bot.Roles)
 	}
@@ -173,7 +173,7 @@ func checkRole(ctx context.Context, rt *core.Runtime, guildID, roleID, actorID s
 
 func onBulkStart(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, op, roleID, input, parentID, honorMode string) {
 	if op != opAdd && op != opRemove {
-		rt.ReplyEphemeral(i, "❌ 操作只能选添加或移除。")
+		rt.ReplyEphemeral(i, "❌ 操作必须为添加或移除。")
 		return
 	}
 	ids, inputCount, err := parseIDs(input)
@@ -227,7 +227,7 @@ func onBulkStart(ctx context.Context, rt *core.Runtime, i *discordgo.Interaction
 
 func onBulkJob(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, jobID, op string) {
 	if !rt.Policy.Can(core.SubjectOf(i.Member), kindBulk) {
-		rt.ReplyEphemeral(i, "❌ 你现在没有这个管理权限。")
+		rt.ReplyEphemeral(i, "❌ 操作者当前没有管理权限。")
 		return
 	}
 	rt.Defer(i)
@@ -252,7 +252,7 @@ func onBulkJob(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCr
 		return
 	}
 	if j == nil {
-		rt.ReplyEphemeral(i, "❌ 没找到任务：你在这个服务器还没发起过批量身份组任务。")
+		rt.ReplyEphemeral(i, "❌ 任务不存在，您在此服务器还没有批量身份组任务。")
 		return
 	}
 	rows, err := jobRows(ctx, db, j.ID)
@@ -263,7 +263,7 @@ func onBulkJob(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCr
 	switch op {
 	case "retry":
 		if j.active() {
-			rt.ReplyEphemeral(i, "❌ 原任务还在跑，等它结束再重试失败的人。")
+			rt.ReplyEphemeral(i, "❌ 请等待原任务结束后重试失败项。")
 			return
 		}
 		var failed []string
@@ -273,7 +273,7 @@ func onBulkJob(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCr
 			}
 		}
 		if len(failed) == 0 {
-			rt.ReplyEphemeral(i, "❌ 这个任务没有失败的人。没执行到的人可以用结果附件里的名单重新发起。")
+			rt.ReplyEphemeral(i, "❌ 此任务没有最终失败成员。未执行成员可从结果附件重新提交。")
 			return
 		}
 		onBulkStart(ctx, rt, i, j.Action, j.RoleID, strings.Join(failed, ","), j.ID, "")
@@ -298,16 +298,16 @@ func onBulkJob(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCr
 
 // ---- 结果展示 ----
 
-var jobStateText = map[string]string{jobQueued: "排队中", jobRunning: "进行中", jobCompleted: "已结束", jobStopped: "已中止", jobCancelled: "已取消"}
+var jobStateText = map[string]string{jobQueued: "等待中", jobRunning: "执行中", jobCompleted: "已结束", jobStopped: "安全停止", jobCancelled: "已取消"}
 
 var failReasonText = map[string]string{
-	"read_forbidden": "没权限查成员", "write_forbidden": "没权限改身份组（权限或层级不够）",
-	"read_network": "查成员时网络出错", "write_network": "改身份组时网络出错",
-	"read_server": "查成员时 Discord 出错", "write_server": "改身份组时 Discord 出错",
-	"read_rate_limit": "查成员被限速", "write_rate_limit": "改身份组被限速",
-	"read_api_error": "查成员时出了别的错", "write_api_error": "改身份组时出了别的错",
-	"read_role_deleted": "身份组已被删除", "write_role_deleted": "身份组已被删除",
-	"retry_exhausted": "重试次数用完了",
+	"read_forbidden": "成员读取被拒绝", "write_forbidden": "身份组变更被拒绝（权限或层级）",
+	"read_network": "成员读取网络错误", "write_network": "变更请求网络错误",
+	"read_server": "成员读取服务端错误", "write_server": "变更请求服务端错误",
+	"read_rate_limit": "成员读取限流", "write_rate_limit": "变更请求限流",
+	"read_api_error": "其他成员读取错误", "write_api_error": "其他变更 API 错误",
+	"read_role_deleted": "目标身份组已删除", "write_role_deleted": "目标身份组已删除",
+	"retry_exhausted": "已达到有限尝试次数",
 }
 
 func reasonLabel(reason string) string {
@@ -350,30 +350,30 @@ func jobSummary(j *bulkJob, rows []bulkRow) string {
 	if j.CancelRequested && j.active() {
 		state += "（已请求取消）"
 	}
-	pendingLabel := "没执行"
+	pendingLabel := "未执行"
 	if j.active() {
-		pendingLabel = "还没做"
+		pendingLabel = "尚未完成"
 	}
 	lines := []string{
-		fmt.Sprintf("任务 `%s` · %s", j.ID, state),
-		fmt.Sprintf("%s <@&%s>", opLabel(j.Action), j.RoleID),
-		fmt.Sprintf("共 %d 人，成功 %d 人（Discord 已确认）", len(rows), count[rowSuccess]),
-		fmt.Sprintf("跳过 %d 人：本来就是这样 %d，不在服务器 %d", count[rowAlready]+count[rowAbsent], count[rowAlready], count[rowAbsent]),
-		fmt.Sprintf("失败 %d 人，%s %d 人", count[rowFailed], pendingLabel, count[rowPending]),
-		"失败原因：" + reasonText,
+		fmt.Sprintf("任务 ID：`%s`；状态：%s", j.ID, state),
+		fmt.Sprintf("操作：%s；目标身份组：<@&%s>", opLabel(j.Action), j.RoleID),
+		fmt.Sprintf("总人数：%d；成功（API 已确认）：%d", len(rows), count[rowSuccess]),
+		fmt.Sprintf("跳过：%d（已是目标状态 %d，不在服务器 %d）", count[rowAlready]+count[rowAbsent], count[rowAlready], count[rowAbsent]),
+		fmt.Sprintf("失败：%d；%s：%d", count[rowFailed], pendingLabel, count[rowPending]),
+		"失败原因分类：" + reasonText,
 	}
 	if j.Reason != "" {
 		why := j.Reason
 		if l, ok := failReasonText[why]; ok {
 			why = l
 		}
-		lines = append(lines, "备注："+string([]rune(why)[:min(240, len([]rune(why)))]))
+		lines = append(lines, "任务说明："+string([]rune(why)[:min(240, len([]rune(why)))]))
 	}
 	if j.active() && !j.NextAt.IsZero() {
-		lines = append(lines, fmt.Sprintf("下一次重试：<t:%d:R>", j.NextAt.Unix()))
+		lines = append(lines, fmt.Sprintf("下次尝试：<t:%d:R>", j.NextAt.Unix()))
 	}
-	lines = append(lines, fmt.Sprintf("更新于 <t:%d:F>", j.UpdatedAt.Unix()),
-		"用 `/管理 身份组 任务` 看进度或取消；选「重试失败」会只拿失败的人重新出一份预览，还要你再确认一次。")
+	lines = append(lines, fmt.Sprintf("最近更新：<t:%d:F>", j.UpdatedAt.Unix()),
+		"使用 `/管理 身份组 任务` 查询或取消；「重试失败」只为失败成员生成新预览，仍需确认。")
 	return strings.Join(lines, "\n")
 }
 
@@ -410,7 +410,7 @@ func (bulkHandler) Request(ctx context.Context, rt *core.Runtime, a *core.Action
 		return policy.Request{}, errors.New("要指定操作、身份组和成员")
 	}
 	if len(a.Targets) > maxBulkIDs {
-		return policy.Request{}, fmt.Errorf("一次最多 %d 人。", maxBulkIDs)
+		return policy.Request{}, fmt.Errorf("单次最多 %d 人。", maxBulkIDs)
 	}
 	if err := checkRole(ctx, rt, a.GuildID, a.RoleID, actor.UserID); err != nil {
 		return policy.Request{}, err
@@ -431,12 +431,12 @@ func (bulkHandler) Request(ctx context.Context, rt *core.Runtime, a *core.Action
 func (bulkHandler) Describe(rt *core.Runtime, a *core.Action) []string {
 	x := a.Extra
 	lines := []string{
-		"**批量身份组预览（现在还没改任何人）**",
-		fmt.Sprintf("%s <@&%s>", opLabel(x["op"]), a.RoleID),
-		fmt.Sprintf("填了 %s 个 ID，去掉重复后 %d 人", x["input"], len(a.Targets)),
-		fmt.Sprintf("真正要改的：%s 人", x["change"]),
-		fmt.Sprintf("本来就是这样：%s；不在服务器：%s；查询出错：%s", x["already"], x["absent"], x["other"]),
-		"真正执行时会再查一遍每个人的现状。",
+		"**批量身份组操作预览（尚未修改任何成员）**",
+		fmt.Sprintf("操作：%s；目标身份组：<@&%s>", opLabel(x["op"]), a.RoleID),
+		fmt.Sprintf("输入人数：%s；去重后人数：%d", x["input"], len(a.Targets)),
+		fmt.Sprintf("实际需要修改人数：%s", x["change"]),
+		fmt.Sprintf("已经处于目标状态：%s；不在服务器：%s；其他异常：%s", x["already"], x["absent"], x["other"]),
+		"执行时会重新读取实际状态。",
 	}
 	if x["honor"] == honorRevoke {
 		lines = append(lines, "🏅 荣誉资格：**撤销**（这些人的永久记录作废，之后不能在荣誉面板找回）。")
@@ -444,9 +444,9 @@ func (bulkHandler) Describe(rt *core.Runtime, a *core.Action) []string {
 		lines = append(lines, "🏅 荣誉资格：保留（之后本人能在荣誉面板找回；要撤销请在指令里选「荣誉资格：撤销」）。")
 	}
 	lines = append(lines,
-		"只有你能确认或取消。确认后在后台逐个处理；中途取消只会停下还没做的，已经改了的不会撤回。")
+		"只有您可以确认或取消。确认后使用后台任务执行；取消只停止尚未执行的部分，不撤销已完成修改。")
 	if p := x["parent"]; p != "" {
-		lines = append(lines, "这是在重试任务 `"+p+"` 里失败的人。")
+		lines = append(lines, "这是任务 `"+p+"` 失败成员的重试。")
 	}
 	return lines
 }
@@ -493,7 +493,7 @@ func (e liveEnv) Paused(ctx context.Context) bool { return e.rt.Paused(ctx) }
 func (e liveEnv) Authorize(ctx context.Context, j *bulkJob) error {
 	actor, err := e.rt.Subject(ctx, j.GuildID, j.ActorID)
 	if err != nil {
-		return fmt.Errorf("重新确认权限和安全设置时失败（%s），剩下的先不做了。", classify(err))
+		return fmt.Errorf("无法刷新关键权限或安全配置（%s），停止剩余操作。", classify(err))
 	}
 	chain, _, _ := e.rt.ChannelChain(ctx, j.ChannelID)
 	d := e.rt.Policy.Check(policy.Request{Action: kindBulk, Actor: actor, RoleID: j.RoleID, Channels: chain})

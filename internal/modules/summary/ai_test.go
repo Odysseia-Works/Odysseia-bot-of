@@ -35,7 +35,7 @@ func fakeAI(t *testing.T, mode string, got *chatRequest) *httptest.Server {
 		switch mode {
 		case "stream":
 			w.Header().Set("Content-Type", "text/event-stream")
-			for _, piece := range []string{"## 整体", "情况\n", "大家在聊天"} {
+			for _, piece := range []string{"## 讨论", "概览\n", "大家在聊天"} {
 				b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": piece}}}})
 				fmt.Fprintf(w, "data: %s\n\n", b)
 			}
@@ -62,7 +62,7 @@ func TestAIStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, err := c.complete(context.Background(), "deepseek-v4-flash", []chatMessage{{Role: "system", Content: "s"}, {Role: "user", Content: "u"}})
-	if err != nil || text != "## 整体情况\n大家在聊天" {
+	if err != nil || text != "## 讨论概览\n大家在聊天" {
 		t.Fatalf("%q %v", text, err)
 	}
 	if got.Model != "deepseek-v4-flash" || !got.Stream || len(got.Messages) != 2 || got.Messages[1].Content != "u" {
@@ -80,7 +80,7 @@ func TestAIWholeAndErrors(t *testing.T) {
 
 	srv = fakeAI(t, "empty", nil)
 	c, _ = newAIClient(srv.URL+"/v1", fakeKey, srv.Client())
-	if _, err := c.complete(context.Background(), "m", nil); err == nil || err.Error() != "AI 没有回任何内容" {
+	if _, err := c.complete(context.Background(), "m", nil); err == nil || err.Error() != "AI响应为空" {
 		t.Fatalf("空回复：%v", err)
 	}
 	srv.Close()

@@ -245,7 +245,7 @@ func onMessageForMute(rt *core.Runtime, m *discordgo.MessageCreate) {
 
 // MuteAction 组一个帖内禁言（lift=true 时是解除）操作，交给 rt.Propose。
 // /处罚 面板的「帖内禁言」「解除帖内禁言」（原 /帖子 禁言、/帖子 解除禁言）用它；
-// threadID 是帖子 ID，执行、能力检查（thread_mute）都和右键「子区禁言/解除」同一套。
+// threadID 是帖子 ID，执行、能力检查（thread_mute）都走 thread_mute 动作。
 func MuteAction(threadID, userID string, d time.Duration, reason string, lift bool) *core.Action {
 	a := &core.Action{Kind: "thread_mute", ChannelID: threadID, Targets: []string{userID}, Reason: reason}
 	if lift {

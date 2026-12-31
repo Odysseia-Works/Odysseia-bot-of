@@ -7,6 +7,9 @@ package voting
 //
 // 和 TPB 不同的地方：哪些身份组可以自助领取写在配置文件的 notify_roles 里
 // （TPB 的「添加身份组」「移除身份组」子指令改成改配置文件），发入口和成员自助都走能力表。
+//
+// 入口指令带「身份组」参数时发单个组的专用面板：只讲这一个组，一个按钮，点一下领取、再点一次取消。
+//
 // 入口按钮和菜单的 custom_id 和 TPB 一样，TPB 发的旧入口切换后还能用。
 
 import (
@@ -32,12 +35,18 @@ const (
 
 	btnNotifyEntry  = "notification_roles_entry"
 	selNotifyChoose = "notification_roles_select"
+	btnNotifyToggle = "notification_role_toggle:" // 单个组专用面板的按钮，后面接身份组 ID
+
+	optNotifyRole = "身份组"
+	extraSingle   = "single" // 从专用面板点的，回复只讲这一个组
 )
 
 // notifyOptions 是 /投票 下面通知身份组的两个子指令。
 func notifyOptions() []*discordgo.ApplicationCommandOption {
 	return []*discordgo.ApplicationCommandOption{
-		{Type: discordgo.ApplicationCommandOptionSubCommand, Name: subNotifyEntry, Description: "在当前频道创建通知身份组获取入口"},
+		{Type: discordgo.ApplicationCommandOptionSubCommand, Name: subNotifyEntry, Description: "发通知身份组领取面板", Options: []*discordgo.ApplicationCommandOption{
+			{Type: discordgo.ApplicationCommandOptionRole, Name: optNotifyRole, Description: "只放一个组"},
+		}},
 		{Type: discordgo.ApplicationCommandOptionSubCommand, Name: subNotifyView, Description: "查看当前的通知身份组配置"},
 	}
 }
@@ -51,15 +60,30 @@ func roleLabel(rt *core.Runtime, guildID, roleID string) string {
 	return rt.Cfg.Name(roleID)
 }
 
+// notifyRoleOf 配置里的这个通知身份组，没有返回 nil。
+func notifyRoleOf(cfg *config.Config, roleID string) *config.NotifyRole {
+	for n := range cfg.NotifyRoles {
+		if cfg.NotifyRoles[n].Role == roleID {
+			return &cfg.NotifyRoles[n]
+		}
+	}
+	return nil
+}
+
 func handleNotifyCommand(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate) {
-	sub, _ := core.Options(i)
+	sub, o := core.Options(i)
 	switch sub {
 	case subNotifyEntry:
 		if len(rt.Cfg.NotifyRoles) == 0 {
 			rt.ReplyEphemeral(i, "❌ 请先添加至少一个通知身份组（写在配置文件的 notify_roles 里）")
 			return
 		}
-		rt.Propose(ctx, i, &core.Action{Kind: kindNotifyPanel})
+		role := o.ID(optNotifyRole)
+		if role != "" && notifyRoleOf(rt.Cfg, role) == nil {
+			rt.ReplyEphemeral(i, "❌ 这个组不是通知身份组（要先写进配置文件的 notify_roles）")
+			return
+		}
+		rt.Propose(ctx, i, &core.Action{Kind: kindNotifyPanel, RoleID: role})
 	case subNotifyView:
 		if !rt.CheckOnly(ctx, i, &core.Action{Kind: kindNotifyPanel}) {
 			return
@@ -71,14 +95,14 @@ func handleNotifyCommand(ctx context.Context, rt *core.Runtime, i *discordgo.Int
 			rt.Log.Warn("回应交互失败", "err", err)
 		}
 	default:
-		rt.ReplyEphemeral(i, "❌ 没成功，稍后再试")
+		rt.ReplyEphemeral(i, "❌ 操作失败，请稍后重试")
 	}
 }
 
 func notifyConfigEmbed(rt *core.Runtime, guildID string) *discordgo.MessageEmbed {
 	e := &discordgo.MessageEmbed{Title: "📊 通知身份组配置", Color: colorOpen, Timestamp: time.Now().Format(time.RFC3339)}
 	if len(rt.Cfg.NotifyRoles) == 0 {
-		e.Description = "❌ 还没有配置通知身份组"
+		e.Description = "❌ 暂未配置任何通知身份组"
 		return e
 	}
 	var parts []string
@@ -86,7 +110,7 @@ func notifyConfigEmbed(rt *core.Runtime, guildID string) *discordgo.MessageEmbed
 		parts = append(parts, fmt.Sprintf("%d. **%s** (ID: %s)\n   📝 %s", n+1, roleLabel(rt, guildID, r.Role), r.Role, r.Description))
 	}
 	e.Description = truncate(strings.Join(parts, "\n\n"), 4000)
-	e.Fields = []*discordgo.MessageEmbedField{{Name: "📈 统计", Value: fmt.Sprintf("共 %d 个身份组\n要增减请改配置文件的 notify_roles。", len(rt.Cfg.NotifyRoles))}}
+	e.Fields = []*discordgo.MessageEmbedField{{Name: "📈 统计信息", Value: fmt.Sprintf("总身份组数量: %d\n要增减请改配置文件的 notify_roles。", len(rt.Cfg.NotifyRoles))}}
 	return e
 }
 
@@ -102,10 +126,38 @@ func (notifyPanelHandler) Request(ctx context.Context, rt *core.Runtime, a *core
 }
 
 func (notifyPanelHandler) Describe(rt *core.Runtime, a *core.Action) []string {
+	if a.RoleID != "" {
+		return []string{fmt.Sprintf("在 <#%s> 发 <@&%s> 的专用领取面板（只有这一个组）", a.ChannelID, a.RoleID)}
+	}
 	return []string{fmt.Sprintf("在 <#%s> 创建通知身份组获取入口（%d 个身份组）", a.ChannelID, len(rt.Cfg.NotifyRoles))}
 }
 
+// singlePanel 单个通知身份组的专用面板。
+func singlePanel(name string, r *config.NotifyRole) *discordgo.MessageSend {
+	return &discordgo.MessageSend{
+		Embeds: []*discordgo.MessageEmbed{{
+			Title:       truncate("🔔 "+name, 256),
+			Description: truncate(r.Description, 3900) + "\n\n点下面的按钮领取，再点一次取消。",
+			Color:       colorResult,
+		}},
+		Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
+			discordgo.Button{Label: "🔔 领取 / 取消", Style: discordgo.SuccessButton, CustomID: btnNotifyToggle + r.Role},
+		}}},
+		AllowedMentions: &discordgo.MessageAllowedMentions{},
+	}
+}
+
 func (notifyPanelHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Action) (string, error) {
+	if a.RoleID != "" {
+		r := notifyRoleOf(rt.Cfg, a.RoleID)
+		if r == nil {
+			return "", errors.New("这个组不是通知身份组（notify_roles）")
+		}
+		if _, err := rt.S.ChannelMessageSendComplex(a.ChannelID, singlePanel(roleLabel(rt, a.GuildID, r.Role), r), discordgo.WithContext(ctx)); err != nil {
+			return "", fmt.Errorf("发面板失败：%w", err)
+		}
+		return "专用领取面板已经发在这个频道了", nil
+	}
 	if len(rt.Cfg.NotifyRoles) == 0 {
 		return "", errors.New("配置文件里还没有通知身份组（notify_roles）")
 	}
@@ -115,26 +167,30 @@ func (notifyPanelHandler) Execute(ctx context.Context, rt *core.Runtime, a *core
 	}
 	_, err := rt.S.ChannelMessageSendComplex(a.ChannelID, &discordgo.MessageSend{
 		Embeds: []*discordgo.MessageEmbed{{
-			Title:       "🔔 领取通知身份组",
-			Description: "点下面的按钮，选你想收到哪些通知",
+			Title:       "🔔 通知身份组自助获取",
+			Description: "点击下方按钮来选择您想要接收的通知类型",
 			Color:       colorResult,
-			Fields:      []*discordgo.MessageEmbedField{{Name: "📋 可以领的通知身份组", Value: truncate(strings.Join(lines, "\n"), 1024)}},
-			Footer:      &discordgo.MessageEmbedFooter{Text: "随时可以回来改"},
+			Fields:      []*discordgo.MessageEmbedField{{Name: "📋 可选择的通知身份组", Value: truncate(strings.Join(lines, "\n"), 1024)}},
+			Footer:      &discordgo.MessageEmbedFooter{Text: "您可以随时更改您的通知设置"},
 			Timestamp:   time.Now().Format(time.RFC3339),
 		}},
 		Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-			discordgo.Button{Label: "🔔 设置我的通知", Style: discordgo.SuccessButton, CustomID: btnNotifyEntry},
+			discordgo.Button{Label: "🔔 管理我的通知设置", Style: discordgo.SuccessButton, CustomID: btnNotifyEntry},
 		}}},
 		AllowedMentions: &discordgo.MessageAllowedMentions{},
 	}, discordgo.WithContext(ctx))
 	if err != nil {
 		return "", fmt.Errorf("发入口失败：%w", err)
 	}
-	return "通知身份组入口已经发在这个频道了", nil
+	return "通知身份组入口已创建在当前频道", nil
 }
 
 // handleNotifyComponent 处理入口按钮和多选菜单。不是这里的返回 false。
 func handleNotifyComponent(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, id string) bool {
+	if roleID, ok := strings.CutPrefix(id, btnNotifyToggle); ok {
+		toggleNotify(ctx, rt, i, roleID)
+		return true
+	}
 	switch id {
 	case btnNotifyEntry:
 		openNotify(rt, i)
@@ -222,6 +278,27 @@ func chooseNotify(ctx context.Context, rt *core.Runtime, i *discordgo.Interactio
 	})
 }
 
+// toggleAction 专用面板的按钮：没有这个组就领，有了就取消。
+func toggleAction(userID, roleID string, current []string) *core.Action {
+	change := "add"
+	if slices.Contains(current, roleID) {
+		change = "remove"
+	}
+	return &core.Action{Kind: kindNotifySelf, Targets: []string{userID}, Extra: map[string]string{change: roleID, extraSingle: "1"}}
+}
+
+func toggleNotify(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate, roleID string) {
+	if i.Member == nil || i.Member.User == nil {
+		rt.ReplyEphemeral(i, "请在服务器里使用。")
+		return
+	}
+	if notifyRoleOf(rt.Cfg, roleID) == nil {
+		rt.ReplyEphemeral(i, "❌ 这个通知身份组现在不能领了")
+		return
+	}
+	rt.Propose(ctx, i, toggleAction(i.Member.User.ID, roleID, i.Member.Roles))
+}
+
 func splitIDs(s string) []string {
 	if s == "" {
 		return nil
@@ -307,6 +384,12 @@ func (notifySelfHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.
 	}
 	if failed == len(add)+len(remove) {
 		return "", errors.New(strings.Join(changes, "\n"))
+	}
+	if a.Extra[extraSingle] != "" {
+		if len(add) > 0 {
+			return "已领取 " + mentionRoles(add) + "，再点一次按钮可以取消。", nil
+		}
+		return "已取消 " + mentionRoles(remove) + "，之后不再提醒你。", nil
 	}
 	return "🔔 通知设置已更新\n**变更情况：**\n" + strings.Join(changes, "\n"), nil
 }

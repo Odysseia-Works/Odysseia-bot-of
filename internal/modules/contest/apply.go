@@ -2,6 +2,7 @@ package contest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -324,22 +325,38 @@ func (m *Module) review(ctx context.Context, rt *core.Runtime, i *discordgo.Inte
 	}
 	edit(rt, i, "⏳ 正在更新审核帖子...", nil, nil)
 	done := msgs[result]
-	if err := m.updateReviewThread(ctx, rt, a); err != nil {
+	err = m.updateReviewThread(ctx, rt, a)
+	switch {
+	case errors.Is(err, errThreadGone): // 私信会叫人去审核帖点按钮，帖子没了就不发
+		done += "\n\n⚠️ 审核结果已保存，但审核帖子已经被删了，申请人点不到后面的按钮，也没有给TA发私信。请直接联系申请人重新提交。"
+	case err != nil:
 		rt.Log.Warn("更新审核帖失败", "id", id, "err", err)
-		done += "\n\n⚠️ 注意：审核帖子更新可能失败，但审核结果已保存。"
+		done += "\n\n⚠️ 审核结果已保存，但审核帖子没更新成功，申请人可能看不到后面的按钮。请先把结果改成「需要修改」，再重新审核一次。"
+		m.sendReviewDM(rt, a)
+	default:
+		m.sendReviewDM(rt, a)
 	}
-	m.sendReviewDM(rt, a)
 	editText(rt, i, done)
 	rt.Log.Info("赛事申请审核", "id", id, "result", result, "by", userID(i))
 }
+
+// errThreadGone 审核帖已经被删了。
+var errThreadGone = errors.New("审核帖已经被删了")
 
 func (m *Module) updateReviewThread(ctx context.Context, rt *core.Runtime, a *Application) error {
 	th, err := rt.S.Channel(a.ThreadID, discordgo.WithContext(ctx))
 	if err != nil {
 		if core.IsNotFound(err) {
-			return nil // 审核帖已经删了，结果照样保存
+			return errThreadGone // 审核帖已经删了，结果照样保存
 		}
 		return err
+	}
+	// 归档了的帖子改不了消息（「确认建立频道」按钮就出不来），先解除归档
+	if th.ThreadMetadata != nil && th.ThreadMetadata.Archived {
+		no := false
+		if _, err := rt.S.ChannelEditComplex(th.ID, &discordgo.ChannelEdit{Archived: &no}, discordgo.WithContext(ctx)); err != nil {
+			return err
+		}
 	}
 	content := reviewedContent(a, "")
 	var comps []discordgo.MessageComponent
@@ -708,7 +725,7 @@ func (m *Module) createContestChannel(ctx context.Context, rt *core.Runtime, i *
 		return ch, err
 	}
 	disp, err := rt.S.ChannelMessageSendComplex(ch.ID, &discordgo.MessageSend{Embeds: []*discordgo.MessageEmbed{{Title: "🎨 参赛作品展示",
-		Description: "还没有人投稿\n\n来做第一个投稿的人吧！", Color: colorDisplay, Footer: &discordgo.MessageEmbedFooter{Text: "第 1 页 | 共 0 个作品"}}}})
+		Description: "暂无投稿作品\n\n快来成为第一个投稿的参赛者吧！", Color: colorDisplay, Footer: &discordgo.MessageEmbedFooter{Text: "第 1 页 | 共 0 个作品"}}}})
 	if err != nil {
 		return ch, err
 	}

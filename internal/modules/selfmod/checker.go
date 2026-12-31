@@ -244,7 +244,7 @@ func (m *Module) execMuteVote(ctx context.Context, rt *core.Runtime, v *Vote, p 
 			}
 			status = msgStatusText(existed, out, errText)
 		} else {
-			status = "✅ 已删除"
+			status = "✅ 消息已被删除"
 		}
 	} else {
 		status = statusOf(v)
@@ -276,7 +276,7 @@ func (m *Module) expire(ctx context.Context, rt *core.Runtime, v *Vote, p plan, 
 	th := r.threshold(v, now)
 	var del deleteOutcome
 	var j *jump
-	if v.Type != typeDelete && p.Reached {
+	if v.Type != typeDelete && p.Reached && v.Executed { // 没执行过禁言的不单独删消息
 		if p.Jump != nil {
 			end := muteEnd(typeSerious, v.MuteEndAt, now, p.Jump.Total, p.Jump.Add)
 			if m.applyMute(ctx, rt, v, p.Jump.Total, end, now) {

@@ -81,6 +81,8 @@ func handleApply(ctx context.Context, rt *core.Runtime, i *discordgo.Interaction
 		showActivity(ctx, rt, i)
 	case id == honorRestore:
 		onHonorRestore(ctx, rt, i)
+	case strings.HasPrefix(id, honorPastDo):
+		onHonorPast(ctx, rt, i, strings.TrimPrefix(id, honorPastDo))
 	case strings.HasPrefix(id, honorRestoreDo):
 		onHonorRestoreDo(ctx, rt, i, strings.TrimPrefix(id, honorRestoreDo))
 	case id == dutyQuit:
@@ -396,6 +398,10 @@ func chooseRole(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionC
 		show(rt, i, pendingText(rt, a), nil, withdrawButton(a.ID))
 		return
 	}
+	if why := claimBanned(ctx, rt, i.GuildID, uid, roleID); why != "" {
+		show(rt, i, "❌ "+why, nil, nil)
+		return
+	}
 	f, err := gatherFacts(ctx, rt, i.GuildID, i.Member, roleID, rule)
 	if err != nil {
 		show(rt, i, fmt.Sprintf("❌ **%s**: 处理失败，请联系管理员。", label), nil, nil)
@@ -457,7 +463,9 @@ func timeLimitText(rule *config.RoleApply) string {
 	if rule.ExpireAfter > 0 {
 		return "发放后 " + config.HumanDuration(rule.ExpireAfter.D()) + " 自动收回"
 	}
-	if t := rule.Term; t != nil && t.AskEvery > 0 {
+	if t := rule.Term; t != nil && t.HandledBy != "" {
+		return "留任由" + t.HandledBy + "询问"
+	} else if t != nil && t.AskEvery > 0 {
 		return "每 " + config.HumanDuration(t.AskEvery.D()) + " 私信问一次是否留任（不回复视为留任）"
 	}
 	return ""
@@ -680,6 +688,19 @@ func officeFacts(o config.Offices, roles []string, roleID string) (exclusive, mi
 		}
 	}
 	return exclusive, missingPrereq
+}
+
+// claimBanned 被管理禁止领取这个组时给本人看的话；没有被禁止返回空串。查不到记录时不放行。
+func claimBanned(ctx context.Context, rt *core.Runtime, guildID, userID, roleID string) string {
+	ban, err := rt.Store.ClaimBanOf(ctx, guildID, userID, roleID)
+	if err != nil {
+		rt.Log.Warn("查禁止领取记录失败", "user", userID, "role", roleID, "err", err)
+		return "查领取资格失败，请稍后再试"
+	}
+	if ban == nil {
+		return ""
+	}
+	return fmt.Sprintf("你被禁止领取 <@&%s>，有疑问请联系管理", roleID)
 }
 
 // precheckClaim 发组前过一遍能力表（含暂停开关、任职规则、前置组），能领返回空串。
@@ -1050,7 +1071,7 @@ func expireLoop(ctx context.Context, rt *core.Runtime) {
 	var lastReconcile time.Time
 	for {
 		expireApplications(ctx, rt)
-		// 每小时核对一次有名额上限的组（人退服了、身份组被别的途径摘了，就把名额放出来）
+		// 每小时核对一次现任记录（人退服了、身份组被别的途径摘了，就结束记录，见 stale.go）
 		if time.Since(lastReconcile) >= time.Hour && !rt.Paused(ctx) {
 			lastReconcile = time.Now()
 			reconcileGrants(ctx, rt)

@@ -25,15 +25,12 @@ import (
 var commandActions = map[string][]string{
 	// 两个右键「处罚」打开处罚面板：禁言、警告期、封禁（中层是 mid_*），
 	// 加上违规类型里的 aff、四字。查记录、撤销、解除、四字恢复、aff 补录挪到 /查记录 和留痕区的按钮，不算进来；
-	// 帖内禁言用右键「子区禁言/解除」。
 	key(discordgo.UserApplicationCommand, "处罚"):           panelActions,
 	key(discordgo.MessageApplicationCommand, "处罚这条消息的作者"): panelActions,
 	key(discordgo.MessageApplicationCommand, "删除消息"):      {"delete_message", "delete_first_post"},
 	key(discordgo.MessageApplicationCommand, "标注/取消标注"):   {"message_pin"},
-	key(discordgo.UserApplicationCommand, "子区禁言/解除"):      {"thread_mute"},
 	key(discordgo.ChatApplicationCommand, "帖子"): {"thread_lock", "thread_unlock", "thread_archive", "thread_pin", "thread_delete",
 		"slowmode", "thread_rename", "thread_kick"},
-	key(discordgo.ChatApplicationCommand, "自助管理"): {"thread_lock", "thread_delete", "slowmode", "thread_rename"},
 	// /嵌入恢复：管理组（任何消息）和帖主（只限自己帖子的首楼）
 	key(discordgo.ChatApplicationCommand, "嵌入恢复"): {"embed_restore"},
 	// 管理用的指令都挂在 /管理 下面（见 bot/nest.go）：处罚、关门开门、锁帖解锁、批量身份组，
@@ -59,11 +56,6 @@ var commandActions = map[string][]string{
 	key(discordgo.ChatApplicationCommand, "中层"): {"mid_timeout", "mid_warn", "mid_untimeout",
 		"fourword_punish", "aff_punish"},
 
-	// /答疑组禁言：答疑组专用，单独一条指令（用法与 Odysseia-Main 的同名指令兼容），不挂在 /管理、/中层 下面。
-	key(discordgo.ChatApplicationCommand, "答疑组禁言"): {"qa_timeout", "qa_warn"},
-	// /答疑组永封目前不注册，要启用时把下面这行放回来。
-	// key(discordgo.ChatApplicationCommand, "答疑组永封"): {"qa_ban"},
-
 	// 下面这些平时搬进了 /管理；不加载 manage 模块的实例里它们照旧是单独的指令，按这里设可见范围。
 	key(discordgo.ChatApplicationCommand, "职务"):    {"role_add", "role_remove"},
 	key(discordgo.ChatApplicationCommand, "领取面板"):  {"role_panel", "role_rule_edit"},
@@ -76,10 +68,7 @@ var commandActions = map[string][]string{
 	// 右键消息「编辑机器人消息」：和 /管理 机器人消息 编辑 同一个功能，不搬进 /管理（右键菜单搬不了）
 	key(discordgo.MessageApplicationCommand, "编辑机器人消息"): {"botmsg_edit"},
 	key(discordgo.ChatApplicationCommand, "数据统计"):       {"stats_view"},
-	key(discordgo.ChatApplicationCommand, "验证"):         {"verify_admin", "verify_query", "verify_reset"},
 	key(discordgo.ChatApplicationCommand, "中层配置"):       {"mid_config"},
-	// 子区清理（归档 bot 实例）：帖主自助用，和 /自助管理 同一批人能看到，再加上能「移出帖子」的管理
-	key(discordgo.ChatApplicationCommand, "子区清理"): {"thread_lock", "thread_delete", "slowmode", "thread_rename", "thread_kick"},
 	// 赛事：/赛事 留主办人用的（更新信息、更新标题、重新生成消息、比赛身份组）和审核员用的（审核、书单、
 	// 绑定身份组），管理员的设置搬进了 /管理 赛事；
 	// /查看赛事稿件 所有能投稿的人都能用（TPB 的 /view-submissions）。
@@ -111,14 +100,14 @@ var commandActions = map[string][]string{
 var ticketActions = []string{"ticket_panel", "ticket_config", "ticket_close", "ticket_delete", "ticket_summon_role"}
 
 // manageActions 决定谁看得到 /管理：只算管理组、总管理才有的动作（/管理 只给管理看）。
-// 中层也有的查记录、申请封禁、四字处罚、改频道名（答疑区）、帖主也有的锁帖都不算：中层用 /中层，帖主用 /自助管理。
+// 中层也有的查记录、申请封禁、四字处罚、改频道名（答疑区）、帖主也有的锁帖都不算。
 // 管理组本来就因为这里的动作看得到，/管理 里那几项照样能用。
 var manageActions = []string{
 	"timeout", "warn", "untimeout", "ban", "unban", "revoke", "ban_batch",
 	"invites_pause", "invites_resume", "role_bulk", "channel_grant", "forum_retag",
 	"role_add", "role_remove", "role_panel", "role_rule_edit", "honor_manage", "purge",
 	"botmsg_send", "botmsg_send_ping", "botmsg_edit", "call_everyone", "stats_view", "vote_create", "notify_panel",
-	"creator_entry", "verify_admin", "verify_query", "verify_reset", "mid_config",
+	"creator_entry", "mid_config",
 	"invite_view", "invite_toggle", "invite_entry", "invite_revoke", "invite_blacklist", "selfmod_config", "bot_pause",
 	// 赛事系统设置（/管理 赛事 入口、轨道、名单、外部投稿、工具）。审核员的 contest_review 不算，他们用 /赛事 审核。
 	"contest_admin",

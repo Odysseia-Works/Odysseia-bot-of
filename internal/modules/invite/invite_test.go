@@ -11,6 +11,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/config"
+	"github.com/Odysseia-Works/Odysseia-bot-of/internal/core"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/store"
 )
 
@@ -42,34 +43,34 @@ func TestDecideJoin(t *testing.T) {
 
 func TestLogColorAndEmbed(t *testing.T) {
 	cases := map[string]int{
-		"🔴 **陌生人进服 · 已封禁**":          colorRed,
-		"⚠️ **没领码就进来了（是主服成员）· 已踢出**": colorYellow,
-		"🟡 **邀请码可能被别人用了**":           colorYellow,
-		"✅ **凭码正常进服**":               colorGreen,
-		"📋 **有人领了邀请码**":              colorBlue,
+		"🔴 **陌生人非法加入 - 已封禁**":      colorRed,
+		"⚠️ **无邀请记录加入（在主服）- 已踢出**": colorYellow,
+		"🟡 **码疑似泄漏**":              colorYellow,
+		"✅ **合法加入**":               colorGreen,
+		"📋 **邀请码申请**":              colorBlue,
 	}
 	for msg, want := range cases {
 		if got := logColor(msg); got != want {
 			t.Errorf("logColor(%q)=%x，应为 %x", msg, got, want)
 		}
 	}
-	e := logEmbed("📋 **有人领了邀请码**\n成员：<@1>\n邀请码：`abc`", mainG, subG)
-	if e.Title != "📋 有人领了邀请码" || !strings.Contains(e.Description, "邀请码：`abc`") || !strings.Contains(e.Footer.Text, subG) {
+	e := logEmbed("📋 **邀请码申请**\n用户: <@1>\n邀请码: `abc`", mainG, subG)
+	if e.Title != "📋 邀请码申请" || !strings.Contains(e.Description, "邀请码: `abc`") || !strings.Contains(e.Footer.Text, subG) {
 		t.Errorf("日志 embed 不对：%+v", e)
 	}
-	if e := logEmbed("**只有标题**", mainG, subG); e.Description != "（没有更多内容）" {
+	if e := logEmbed("**只有标题**", mainG, subG); e.Description != "（无详细内容）" {
 		t.Errorf("没有内容时应写（无详细内容）：%q", e.Description)
 	}
 }
 
 func TestEntryMessage(t *testing.T) {
 	embeds, comps := entryMessage([]entrySub{{GuildID: subG, Name: "卡区", MaxAge: 15 * time.Minute}})
-	if !strings.Contains(embeds[0].Description, "邀请码 15 分钟内有效") {
+	if !strings.Contains(embeds[0].Description, "邀请码有效期为 15 分钟") {
 		t.Errorf("入口说明不对：%s", embeds[0].Description)
 	}
 	b := comps[0].(discordgo.ActionsRow).Components[0].(discordgo.Button)
 	// custom_id 必须和 TPB 一样，旧入口消息才能继续用
-	if b.CustomID != "ci_request:"+subG || b.Label != "领取邀请码 · 卡区" {
+	if b.CustomID != "ci_request:"+subG || b.Label != "申请邀请码 - 卡区" {
 		t.Errorf("按钮不对：%+v", b)
 	}
 	_, comps = entryMessage([]entrySub{{GuildID: subG, Name: "卡区", MaxAge: time.Hour}, {GuildID: "2", Name: "二区", MaxAge: time.Hour}})
@@ -77,7 +78,7 @@ func TestEntryMessage(t *testing.T) {
 		t.Errorf("多分服每个一个按钮：%+v", row)
 	}
 	embeds, comps = entryMessage(nil)
-	if len(comps) != 0 || !strings.Contains(embeds[0].Description, "没有开放的分服入口") {
+	if len(comps) != 0 || !strings.Contains(embeds[0].Description, "没有可用的分服入口") {
 		t.Errorf("全关时应提示没有入口")
 	}
 }
@@ -335,5 +336,32 @@ func TestImportTPB(t *testing.T) {
 	}
 	if v, _ := st.Get(ctx, offKey(subG)); v != "" {
 		t.Error("开着的分服不该关")
+	}
+}
+
+// 分服这段时间里真有人没领码进来才算泄漏；别的服务器、时间段外的不算。
+func TestStrangerJoined(t *testing.T) {
+	st, _ := openStore(t)
+	rt := &core.Runtime{Store: st}
+	ctx, now := context.Background(), time.Now()
+	check := func(guild string, from, to time.Time) bool {
+		t.Helper()
+		got, err := strangerJoined(ctx, rt, guild, from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if check("sub", now.Add(-time.Minute), now.Add(time.Minute)) {
+		t.Fatal("没人进来过")
+	}
+	if err := st.Log(ctx, "", createdBySystem, "invite_ban", map[string]any{"guild": "sub", "user": "u"}); err != nil {
+		t.Fatal(err)
+	}
+	if !check("sub", now.Add(-time.Minute), now.Add(time.Minute)) {
+		t.Fatal("有陌生人进来应算")
+	}
+	if check("other", now.Add(-time.Minute), now.Add(time.Minute)) || check("sub", now.Add(-time.Hour), now.Add(-time.Minute)) {
+		t.Fatal("别的服务器、时间段外的不算")
 	}
 }

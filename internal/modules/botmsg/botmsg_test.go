@@ -131,7 +131,7 @@ func TestPicker(t *testing.T) {
 	}
 	msg.Embeds = append(msg.Embeds, &discordgo.MessageEmbed{Type: discordgo.EmbedTypeLink})
 	text, rows := picker(msg)
-	if !strings.Contains(text, "正文 2 字　|　嵌入卡片 9 个") || !strings.Contains(text, "带按钮") || !strings.Contains(text, "1 个 Discord 自动生成的链接预览") {
+	if !strings.Contains(text, "正文 2 字　|　嵌入卡片 9 个") || !strings.Contains(text, "带按钮") || !strings.Contains(text, "1 个由 Discord 自动生成的链接预览") {
 		t.Fatalf("%s", text)
 	}
 	n := 0

@@ -75,8 +75,8 @@ func TestNoticeAuto(t *testing.T) {
 }
 
 func TestNoticeDM(t *testing.T) {
-	n := notice{Kind: noticeAppoint, RoleID: "2", RoleName: "风纪委员", GuildName: "本服", Reason: "r", ActionID: "id1"}
-	if got := n.dm(); got != "你在「本服」被任命为「风纪委员」。理由：r。操作编号 id1。" {
+	n := notice{Kind: noticeAppoint, RoleID: "2", RoleName: "风纪委员", GuildName: "类脑", Reason: "r", ActionID: "id1"}
+	if got := n.dm(); got != "你在「类脑」被任命为「风纪委员」。理由：r。操作编号 id1。" {
 		t.Fatalf("私信：%s", got)
 	}
 	n = notice{Kind: noticeDismiss, RoleID: "2", ActionID: "id2"}

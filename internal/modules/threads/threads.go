@@ -1,6 +1,5 @@
 // Package threads 是消息和帖子管理：删消息、冲水、标注、帖子锁定/归档/置顶/删除/慢速/改名/移出/帖内禁言、改频道名，
-// 以及帖主自助管理（/自助管理 菜单、右键「子区禁言/解除」）、冲水面板和 /嵌入恢复。
-// 帖内禁言的入口是右键「子区禁言/解除」和 /处罚 面板里的「帖内禁言」「解除帖内禁言」（那边直接提出 thread_mute 动作）。
+// 以及冲水面板和 /嵌入恢复。帖内禁言（thread_mute）没有自己的指令，给别的模块调用。
 //
 // 所有写操作都通过 rt.Propose 走统一流程，权限全部由能力表（policy）判断；
 // 模块里只做参数整理、实时查对象，以及真正调用 Discord。
@@ -16,7 +15,6 @@ import (
 
 // 命令名
 const (
-	// 右键菜单的名字和 Odysseia-Main 一致
 	cmdDeleteMessage = "删除消息"
 	cmdMessagePin    = "标注/取消标注"
 	cmdPurge         = "冲水"
@@ -67,8 +65,6 @@ func (m *Module) Commands() []*discordgo.ApplicationCommand {
 	return []*discordgo.ApplicationCommand{
 		{Type: discordgo.MessageApplicationCommand, Name: cmdDeleteMessage},
 		{Type: discordgo.MessageApplicationCommand, Name: cmdMessagePin},
-		{Type: discordgo.UserApplicationCommand, Name: cmdThreadMute},
-		selfManageCommand(),
 		embedRestoreCommand(),
 		{
 			Name:        cmdPurge,
@@ -125,10 +121,6 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 		m.onThread(ctx, rt, i)
 	case cmdChannelRename:
 		m.onChannelRename(ctx, rt, i)
-	case cmdSelfManage:
-		m.onSelfManage(ctx, rt, i)
-	case cmdThreadMute:
-		m.onThreadMuteMenu(ctx, rt, i)
 	case cmdEmbedRestore:
 		m.onEmbedRestore(ctx, rt, i)
 	default:
@@ -137,7 +129,7 @@ func (m *Module) HandleCommand(ctx context.Context, rt *core.Runtime, i *discord
 	return true
 }
 
-// HandleComponent 自助菜单（sm:）、冲水面板（pf:）、冲水进度（pg:）。
+// HandleComponent 冲水面板（pf:）、冲水进度（pg:）。
 func (m *Module) HandleComponent(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate) bool {
 	var id string
 	switch i.Type {
@@ -148,7 +140,7 @@ func (m *Module) HandleComponent(ctx context.Context, rt *core.Runtime, i *disco
 	default:
 		return false
 	}
-	return handleSelfComponent(ctx, rt, i, id) || handlePurgePanel(ctx, rt, i, id) || handlePurgeControl(rt, i, id)
+	return handlePurgePanel(ctx, rt, i, id) || handlePurgeControl(rt, i, id)
 }
 
 // Start 加载帖内禁言、监听消息，并定时清理到期的禁言。

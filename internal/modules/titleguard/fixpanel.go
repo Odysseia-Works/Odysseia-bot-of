@@ -97,27 +97,27 @@ func (s *service) fixPanel(ctx context.Context, c *Case, extraNote string) (*dis
 	}
 	s.drafts.setPreview(c.ID, preview)
 
-	e := &discordgo.MessageEmbed{Title: "✏️ 改一下帖子的分类", Color: 0x3ba55d}
+	e := &discordgo.MessageEmbed{Title: "✏️ 调整你的帖子分类", Color: 0x3ba55d}
 	add := func(name, value string) {
 		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: name, Value: clipRunes(value, 1024)})
 	}
-	add("现在的标题", "`"+th.Name+"`")
-	add("改成", "`"+preview+"`")
+	add("当前标题", "`"+th.Name+"`")
+	add("调整后", "`"+preview+"`")
 	if len(vs) > 0 {
 		var ls []string
 		for _, v := range vs {
 			ls = append(ls, "• "+v.Message)
 		}
-		add("问题在哪", strings.Join(ls, "\n"))
+		add("要解决的问题", strings.Join(ls, "\n"))
 	}
-	keep := "_还没定，在下面选一个_"
+	keep := "_尚未确定，请在下面选_"
 	switch {
 	case choice != "":
 		keep = "**" + choice + "**（你选的）"
 	case plan != nil && plan.KeepGroup != "":
-		keep = "**" + plan.KeepGroup + "**（根据 TAG 猜的）"
+		keep = "**" + plan.KeepGroup + "**（按 TAG 推断）"
 	}
-	add("留下的主分类", keep)
+	add("保留的主分类", keep)
 	if plan != nil && len(plan.RemoveTagIDs) > 0 {
 		rm := map[string]bool{}
 		for _, id := range plan.RemoveTagIDs {
@@ -133,11 +133,11 @@ func (s *service) fixPanel(ctx context.Context, c *Case, extraNote string) (*dis
 		if v == "" {
 			v = "—"
 		}
-		add("要去掉的 TAG", v)
+		add("会摘掉的 TAG", v)
 	}
-	e.Footer = &discordgo.MessageEmbedFooter{Text: "作品真的有好几条互斥路线的话，自己在标题里加上「多路线」，bot 不会帮你加。"}
+	e.Footer = &discordgo.MessageEmbedFooter{Text: "如果作品确实有多条互斥路线，请在标题里自行加上「多路线」——机器人不会替你加。"}
 	if extraNote != "" {
-		add("注意", extraNote)
+		add("提示", extraNote)
 	}
 
 	id := fmt.Sprint(c.ID)
@@ -151,11 +151,11 @@ func (s *service) fixPanel(ctx context.Context, c *Case, extraNote string) (*dis
 			opts = append(opts, discordgo.SelectMenuOption{Label: g, Value: g, Default: g == choice})
 		}
 		rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-			discordgo.SelectMenu{CustomID: idKeep + id, Placeholder: "选一个留下的主分类", Options: opts}}})
+			discordgo.SelectMenu{CustomID: idKeep + id, Placeholder: "选择要保留的主分类", Options: opts}}})
 	}
 	rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-		discordgo.Button{Label: "我自己改标题", Style: discordgo.SecondaryButton, CustomID: idTitle + id},
-		discordgo.Button{Label: "就这么改", Style: discordgo.SuccessButton, CustomID: idApply + id},
+		discordgo.Button{Label: "自己改标题", Style: discordgo.SecondaryButton, CustomID: idTitle + id},
+		discordgo.Button{Label: "确认并提交", Style: discordgo.SuccessButton, CustomID: idApply + id},
 	}})
 	return e, rows, ""
 }
@@ -190,7 +190,7 @@ func (s *service) checkAuthorTitle(ctx context.Context, c *Case, candidate strin
 	}
 	candidate = strings.TrimSpace(candidate)
 	if v := engine.ValidateNewTitle(candidate, candidate, ins.tags, compiled, true); !v.OK {
-		return "❌ 这个标题还有问题：" + v.Reason + "\n再改改。"
+		return "❌ 这个标题还是不符合规范：" + v.Reason + "\n请再改一下。"
 	}
 	s.drafts.setTitle(c.ID, candidate)
 	return ""
@@ -199,7 +199,7 @@ func (s *service) checkAuthorTitle(ctx context.Context, c *Case, candidate strin
 // applyAuthor 作者点「确认并提交」。返回给作者看的结果。
 func (s *service) applyAuthor(ctx context.Context, caseID int64, userID string) string {
 	if s.paused != nil && s.paused(ctx) {
-		return "❌ bot 暂停中，现在改不了"
+		return "❌ bot 已被暂停，现在不能做写操作"
 	}
 	c, err := s.st.Case(ctx, caseID)
 	if err != nil || c == nil {
@@ -224,11 +224,11 @@ func (s *service) applyAuthor(ctx context.Context, caseID int64, userID string) 
 	plan := ins.plan
 	if manual != "" {
 		if v := engine.ValidateNewTitle(manual, manual, ins.tags, compiled, true); !v.OK {
-			return "❌ 这个标题还有问题：" + v.Reason
+			return "❌ 这个标题还是不符合规范：" + v.Reason
 		}
 		if plan == nil {
 			if ins.detect == nil {
-				return "❌ 没法给出修改方案，找管理组来处理吧。"
+				return "❌ 生成不了整改方案，请呼叫管理组处理。"
 			}
 			plan = engine.BuildPlan(engine.BuildPlanInput{StageInput: engine.StageInput{Detect: ins.detect, Tags: ins.tags,
 				ForumTags: ins.forumTags, Compiled: compiled, AuthorChoice: choice}})
@@ -238,25 +238,25 @@ func (s *service) applyAuthor(ctx context.Context, caseID int64, userID string) 
 		plan = &cp
 	}
 	if plan == nil {
-		return "❌ 没法给出修改方案，找管理组来处理吧。"
+		return "❌ 生成不了整改方案，请呼叫管理组处理。"
 	}
 	if !plan.AutoFixable && manual == "" {
 		reason := plan.BlockedReason
 		if reason == "" {
-			reason = "自动判断不了"
+			reason = "无法自动判断"
 		}
-		return "❌ 这种情况得人来处理：" + reason + "\n你可以点「我自己改标题」写一个，或者找管理组。"
+		return "❌ 这个情况需要人工处理：" + reason + "\n你可以点「自己改标题」手动给一个，或者呼叫管理组。"
 	}
 	if _, err := s.applyPlan(ctx, th, plan, "author:"+userID, c.ID); err != nil {
-		return "❌ 没改成：" + err.Error()
+		return "❌ 修改失败：" + err.Error()
 	}
 	s.drafts.clear(c.ID)
 	_ = s.st.CloseCase(ctx, c.ID, stateResolved)
 	s.refreshNotice(ctx, c.ID)
 	_ = s.withUnarchived(ctx, th, "发送消息", func() error {
-		_, err := s.api.Send(ctx, th.ID, &discordgo.MessageSend{Content: fmt.Sprintf("✅ <@%s> 自己改好了，这次检查结束。", userID),
+		_, err := s.api.Send(ctx, th.ID, &discordgo.MessageSend{Content: fmt.Sprintf("✅ <@%s> 已自行完成调整，本次检查结束。", userID),
 			AllowedMentions: &discordgo.MessageAllowedMentions{}})
 		return err
 	})
-	return "✅ 按你选的改好了，谢谢！"
+	return "✅ 已按你的方案调整完成，感谢配合！"
 }

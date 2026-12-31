@@ -14,28 +14,6 @@ import (
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/policy"
 )
 
-func TestSmID(t *testing.T) {
-	id := smID("mute", "123", "456")
-	if id != "sm:mute:123:456" || len(id) > 100 {
-		t.Fatalf("custom_id 不对：%s", id)
-	}
-	op, th, rest, ok := parseSmID(id)
-	if !ok || op != "mute" || th != "123" || len(rest) != 1 || rest[0] != "456" {
-		t.Fatalf("解析不对：%s %s %v %v", op, th, rest, ok)
-	}
-	if _, _, _, ok := parseSmID("sm:sel"); ok {
-		t.Fatal("缺帖子 ID 应该失败")
-	}
-	if _, _, _, ok := parseSmID("pn:k:1"); ok {
-		t.Fatal("别的前缀应该失败")
-	}
-	// 最长的情况也不能超过 Discord 的 100 字符
-	long := smID("mute", strings.Repeat("9", 20), strings.Repeat("9", 20))
-	if len(long) > 100 {
-		t.Fatalf("太长：%d", len(long))
-	}
-}
-
 func TestPfID(t *testing.T) {
 	op, id, ok := parsePfID(pfID("go", "abc123"))
 	if !ok || op != "go" || id != "abc123" {
@@ -293,33 +271,6 @@ func TestOwnThreadOnly(t *testing.T) {
 	}
 }
 
-func TestMenuOptions(t *testing.T) {
-	if len(menuOptions(func(string) bool { return false })) != 0 {
-		t.Fatal("什么都不能做时不该有菜单")
-	}
-	opts := menuOptions(func(k string) bool { return k == "slowmode" || k == "thread_delete" })
-	var vals []string
-	for _, o := range opts {
-		vals = append(vals, o.Value)
-	}
-	if !slices.Equal(vals, []string{"slowmode", "delete", "more"}) {
-		t.Fatalf("菜单不对：%v", vals)
-	}
-	for _, it := range selfMenuItems {
-		if _, ok := core.HandlerFor(it.Kind); !ok {
-			t.Errorf("菜单项 %s 的动作 %s 没注册", it.Value, it.Kind)
-		}
-	}
-	if slowmodeLabel(300) != "5分钟" || slowmodeLabel(7) != "7 秒" {
-		t.Fatal("slowmodeLabel 不对")
-	}
-	for _, o := range slowmodeOptions {
-		if o.Sec < 0 || o.Sec > maxSlowmode {
-			t.Errorf("慢速选项超范围：%v", o)
-		}
-	}
-}
-
 func TestParseMuteDuration(t *testing.T) {
 	if d, why := parseMuteDuration("2h"); why != "" || d != 2*time.Hour {
 		t.Fatal(d, why)
@@ -339,9 +290,6 @@ func TestDescribeSelfManage(t *testing.T) {
 	a = &core.Action{Kind: "thread_delete", ChannelID: "5", Extra: map[string]string{"step": "2/2"}}
 	if l := strings.Join(describeThreadOp(a), "\n"); !strings.Contains(l, "第 2/2 次确认") {
 		t.Fatal(l)
-	}
-	if !isSelf(&core.Action{Extra: map[string]string{"selfmanage": "1"}}) || isSelf(&core.Action{Extra: map[string]string{"self": "1"}}) {
-		t.Fatal("isSelf 不对")
 	}
 }
 

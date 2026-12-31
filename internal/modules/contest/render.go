@@ -59,7 +59,7 @@ func cut(s string, n int) string {
 // truncDesc 稿件说明最多 300 字，超出加 .....。
 func truncDesc(s string) string {
 	if s == "" {
-		s = "作者没有写说明"
+		s = "作者未提供稿件说明"
 	}
 	if utf8.RuneCountInString(s) > 300 {
 		return cut(s, 300) + "....."
@@ -74,26 +74,26 @@ func entryText(s *Submission, n int, sourceGuild string, recent bool) string {
 	if s.IsExternal {
 		fmt.Fprintf(&b, "%d. %s\n", n, s.WorkURL())
 		if recent {
-			fmt.Fprintf(&b, "👤 投稿人：<@%s> · 📡 来源：%s\n", s.SubmitterID, sourceGuild)
+			fmt.Fprintf(&b, "👤投稿者: <@%s> · 📡 来自 %s\n", s.SubmitterID, sourceGuild)
 		} else {
-			fmt.Fprintf(&b, "👤 投稿人：<@%s>\n", s.SubmitterID)
+			fmt.Fprintf(&b, "👤投稿者: <@%s>\n", s.SubmitterID)
 		}
-		fmt.Fprintf(&b, "🕒 投稿于 <t:%d:f>\n", publish)
+		fmt.Fprintf(&b, "📅投稿时间：<t:%d:f>\n", publish)
 	} else {
 		fmt.Fprintf(&b, "%d. %s\n", n, s.WorkURL())
-		fmt.Fprintf(&b, "✍️ 作者：<@%s>\n", s.SubmitterID)
-		fmt.Fprintf(&b, "🕒 发布于 <t:%d:f>\n", publish)
+		fmt.Fprintf(&b, "👤作者：<@%s>\n", s.SubmitterID)
+		fmt.Fprintf(&b, "📅发布时间：<t:%d:f>\n", publish)
 	}
-	fmt.Fprintf(&b, "📄 简介：%s\n", truncDesc(s.SubmissionDescription))
-	fmt.Fprintf(&b, "🔢 编号：`%d`\n", s.ContestSubmissionID)
+	fmt.Fprintf(&b, "📝作品介绍: %s\n", truncDesc(s.SubmissionDescription))
+	fmt.Fprintf(&b, "🆔投稿ID：`%d`\n", s.ContestSubmissionID)
 	if s.HasAward() {
-		fmt.Fprintf(&b, "🏆 **奖项：** %s\n", s.AwardInfo.AwardName)
+		fmt.Fprintf(&b, "🏆 **获奖信息：** %s\n", s.AwardInfo.AwardName)
 		if s.AwardInfo.AwardMessage != "" {
 			fmt.Fprintf(&b, "💬 %s\n", s.AwardInfo.AwardMessage)
 		}
 	}
 	if s.IsExternal && !s.ContentVerified {
-		b.WriteString("ℹ️ 来自其他服务器的投稿，有疑问请找主办方\n")
+		b.WriteString("ℹ️ 外部服务器投稿，有问题请联系主办\n")
 	}
 	return b.String()
 }
@@ -111,9 +111,9 @@ func recentSubmissions(valid []*Submission) []*Submission {
 // recentEmbed 频道里置顶的「🎨 最近投稿作品展示」。guildName 查外部投稿的来源服务器名。
 func recentEmbed(recent []*Submission, total int, guildName func(string) string, now string) *discordgo.MessageEmbed {
 	e := &discordgo.MessageEmbed{Title: "🎨 最近投稿作品展示", Color: colorDisplay, Timestamp: now,
-		Footer: &discordgo.MessageEmbedFooter{Text: fmt.Sprintf("展示最新 %d 个 | 共 %d 个作品", len(recent), total)}}
+		Footer: &discordgo.MessageEmbedFooter{Text: fmt.Sprintf("显示最近 %d 个作品 | 共 %d 个作品", len(recent), total)}}
 	if len(recent) == 0 {
-		e.Description = "还没有人投稿\n\n来做第一个投稿的人吧！"
+		e.Description = "暂无投稿作品\n\n快来成为第一个投稿的参赛者吧！"
 		return e
 	}
 	parts := make([]string, 0, len(recent))
@@ -132,8 +132,8 @@ func recentEmbed(recent []*Submission, total int, guildName func(string) string,
 // 有就多一个「📚 平台书单」链接按钮。
 func recentComponents(ch, platformURL string) []discordgo.MessageComponent {
 	cs := []discordgo.MessageComponent{
-		button(idRefresh+ch, "🔄 刷新", discordgo.SecondaryButton, false),
-		button(idViewAll+ch, "📋 全部作品", discordgo.PrimaryButton, false),
+		button(idRefresh+ch, "🔄 刷新展示", discordgo.SecondaryButton, false),
+		button(idViewAll+ch, "📋 查看所有投稿作品", discordgo.PrimaryButton, false),
 	}
 	if platformURL != "" {
 		cs = append(cs, discordgo.Button{Label: "📚 平台书单", Style: discordgo.LinkButton, URL: platformURL})
@@ -170,11 +170,11 @@ func paginate(total, page, per int) pageInfo {
 
 // fullEmbed 「🎨 全部参赛作品」（只有本人看得到的那张）。
 func fullEmbed(valid []*Submission, p pageInfo, per int, now string) *discordgo.MessageEmbed {
-	e := &discordgo.MessageEmbed{Title: "🎨 全部参赛作品", Color: colorDisplay, Timestamp: now,
-		Footer: &discordgo.MessageEmbedFooter{Text: fmt.Sprintf("第 %d 页 / 共 %d 页 · 共 %d 个作品 · 每页 %d 个", p.Page, p.TotalPages, p.Total, per)}}
+	e := &discordgo.MessageEmbed{Title: "🎨 所有参赛作品", Color: colorDisplay, Timestamp: now,
+		Footer: &discordgo.MessageEmbedFooter{Text: fmt.Sprintf("第 %d 页 / 共 %d 页 | 共 %d 个作品 | 每页 %d 个", p.Page, p.TotalPages, p.Total, per)}}
 	data := valid[p.Start:p.End]
 	if len(data) == 0 {
-		e.Description = "还没有人投稿\n\n来做第一个投稿的人吧！"
+		e.Description = "暂无投稿作品\n\n快来成为第一个投稿的参赛者吧！"
 		return e
 	}
 	const budget = 3800
@@ -192,7 +192,7 @@ func fullEmbed(valid []*Submission, p pageInfo, per int, now string) *discordgo.
 		desc.WriteString(t)
 	}
 	if truncated {
-		desc.WriteString("\n**（内容太长，后面的没显示出来，可以把每页条数调小）**")
+		desc.WriteString("\n**(部分内容因长度限制未显示，建议减少每页显示数量)**")
 	}
 	e.Description = desc.String()
 	return e
@@ -207,24 +207,24 @@ func style(on bool) discordgo.ButtonStyle {
 
 // fullComponents 完整列表下面的按钮；主办人多一个选稿下拉和拒稿、获奖、完赛按钮。
 func fullComponents(p pageInfo, ch string, per int, organizer bool, pageSubs []*Submission) []discordgo.MessageComponent {
-	textLabel := "📄 导出作品列表"
+	textLabel := "📄 输出投稿作品总列表"
 	if organizer {
-		textLabel = "📄 公开作品列表"
+		textLabel = "📄 公开投稿作品总列表"
 	}
 	out := []discordgo.MessageComponent{row(
-		button(idIPP+"5_"+ch, "每页 5", style(per == 5), false),
-		button(idIPP+"10_"+ch, "每页 10", style(per == 10), false),
-		button(idIPP+"20_"+ch, "每页 20", style(per == 20), false),
+		button(idIPP+"5_"+ch, "5/页", style(per == 5), false),
+		button(idIPP+"10_"+ch, "10/页", style(per == 10), false),
+		button(idIPP+"20_"+ch, "20/页", style(per == 20), false),
 		button(idFullRef+ch, "🔄 刷新", discordgo.SecondaryButton, false),
 		button(idTextList+ch, textLabel, discordgo.SecondaryButton, false),
 	)}
 	if p.TotalPages > 1 {
 		out = append(out, row(
-			button(idFullFirst+ch, "⏮️ 最前", discordgo.SecondaryButton, p.Page <= 1),
+			button(idFullFirst+ch, "⏮️ 首页", discordgo.SecondaryButton, p.Page <= 1),
 			button(idFullPrev+ch, "◀️ 上一页", discordgo.PrimaryButton, p.Page <= 1),
 			button(idPageJump+ch, fmt.Sprintf("%d / %d", p.Page, p.TotalPages), discordgo.SecondaryButton, false),
 			button(idFullNext+ch, "下一页 ▶️", discordgo.PrimaryButton, p.Page >= p.TotalPages),
-			button(idFullLast+ch, "最后 ⏭️", discordgo.SecondaryButton, p.Page >= p.TotalPages),
+			button(idFullLast+ch, "尾页 ⏭️", discordgo.SecondaryButton, p.Page >= p.TotalPages),
 		))
 	}
 	if organizer && len(pageSubs) > 0 {
@@ -235,7 +235,7 @@ func fullComponents(p pageInfo, ch string, per int, organizer bool, pageSubs []*
 			}
 			author := s.CachedPreview.AuthorName
 			if author == "" {
-				author = "作者未知"
+				author = "未知作者"
 			}
 			label := fmt.Sprintf("%d. %s - ID:%d", (p.Page-1)*per+k+1, author, s.ContestSubmissionID)
 			if utf8.RuneCountInString(label) > 100 {
@@ -249,16 +249,16 @@ func fullComponents(p pageInfo, ch string, per int, organizer bool, pageSubs []*
 		}
 		one := 1
 		out = append(out,
-			row(discordgo.SelectMenu{CustomID: idSelect + ch, Placeholder: "选一件作品来处理…", MinValues: &one, MaxValues: 1, Options: opts}),
+			row(discordgo.SelectMenu{CustomID: idSelect + ch, Placeholder: "选择要操作的投稿作品...", MinValues: &one, MaxValues: 1, Options: opts}),
 			row(
-				button(idQuickDelete+ch, "🗑️ 拒稿", discordgo.DangerButton, false),
-				button(idDeleteWhy+ch, "📝 拒稿（附理由）", discordgo.SecondaryButton, false),
-				button(idDeletePage+ch, "🗂️ 本页全部拒稿", discordgo.DangerButton, false),
+				button(idQuickDelete+ch, "🗑️ 直接拒稿", discordgo.DangerButton, false),
+				button(idDeleteWhy+ch, "📝 拒稿并说明理由", discordgo.SecondaryButton, false),
+				button(idDeletePage+ch, "🗂️ 拒稿整页稿件", discordgo.DangerButton, false),
 			),
 			row(
-				button(idAwardSet+ch, "🏆 设定奖项", discordgo.SuccessButton, false),
-				button(idAwardRemove+ch, "❌ 撤销奖项", discordgo.SecondaryButton, false),
-				button(idFinish+ch, "🏁 结束比赛", discordgo.PrimaryButton, false),
+				button(idAwardSet+ch, "🏆 设置获奖作品", discordgo.SuccessButton, false),
+				button(idAwardRemove+ch, "❌ 移除获奖作品", discordgo.SecondaryButton, false),
+				button(idFinish+ch, "🏁 完赛", discordgo.PrimaryButton, false),
 			),
 		)
 	}
@@ -354,14 +354,14 @@ func awardListText(awarded []*Submission, indent string) string {
 
 // submissionEntryDescription 投稿入口的说明。
 func submissionEntryDescription(external bool) string {
-	d := "用下面的按钮提交你的作品\n\n**注意：**\n• 只能投你自己的作品\n• 消息链接、频道链接都可以\n• 请先确认作品符合本次比赛要求"
+	d := "点击下方按钮提交您的参赛作品\n\n**投稿要求：**\n• 只能投稿自己的作品\n• 支持消息链接和频道链接\n• 确保作品符合比赛要求"
 	if external {
-		d += "\n\nℹ️ 其他服务器的作品也可以投，有疑问请找主办方。"
+		d += "\n\nℹ️ 本比赛也收外部服务器的作品，有问题请联系主办。"
 	}
 	return d
 }
 
 func submissionEntry(ch string, external bool) (*discordgo.MessageEmbed, []discordgo.MessageComponent) {
-	return &discordgo.MessageEmbed{Title: "📝 投稿入口", Description: submissionEntryDescription(external), Color: colorEntry},
-		[]discordgo.MessageComponent{row(button(idSubmit+ch, "📝 我要投稿", discordgo.PrimaryButton, false))}
+	return &discordgo.MessageEmbed{Title: "📝 作品投稿入口", Description: submissionEntryDescription(external), Color: colorEntry},
+		[]discordgo.MessageComponent{row(button(idSubmit+ch, "📝 投稿作品", discordgo.PrimaryButton, false))}
 }

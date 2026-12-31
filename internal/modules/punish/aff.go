@@ -185,7 +185,7 @@ func (h affAction) Execute(ctx context.Context, rt *core.Runtime, a *core.Action
 	reason := truncate(fmt.Sprintf("[第%d次aff] %s", no, h.reason(rt, a)), 300)
 	in := &core.Action{ID: a.ID, GuildID: a.GuildID, ChannelID: a.ChannelID, ActorID: a.ActorID, Targets: []string{uid},
 		Reason: reason, Ref: a.Ref, Extra: map[string]string{extraAff: strconv.Itoa(no)}}
-	for _, k := range []string{"detail", "approver", extraMid} {
+	for _, k := range []string{"detail", "approver", extraMid, core.ExtraNoNotice} {
 		if v := a.Extra[k]; v != "" {
 			in.Extra[k] = v
 		}

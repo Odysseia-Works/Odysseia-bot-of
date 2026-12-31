@@ -34,11 +34,11 @@ const ModLockReasonMax = 300
 // ValidateModLock 检查 /管理 锁帖、解锁 的参数，返回给发起人看的错误（没问题返回空串）。
 func ValidateModLock(threadID, reason string, unlock bool) string {
 	if !snowflakeRe.MatchString(threadID) {
-		return "请填帖子的数字 ID（17～20 位）。"
+		return "ID 必须是有效的 Discord 数字 ID（17～20 位）。"
 	}
 	if !unlock {
 		if n := utf8.RuneCountInString(reason); n < 1 || n > ModLockReasonMax {
-			return fmt.Sprintf("锁帖原因要写 1～%d 个字。", ModLockReasonMax)
+			return fmt.Sprintf("锁帖原因必须是 1～%d 字。", ModLockReasonMax)
 		}
 	}
 	return ""
@@ -63,19 +63,19 @@ func ProposeModLock(ctx context.Context, rt *core.Runtime, i *discordgo.Interact
 // checkModLockTarget 目标帖子必须在发起的服务器里，上级是普通文字频道或论坛，而且发起人看得到它。
 func checkModLockTarget(ctx context.Context, rt *core.Runtime, a *core.Action, th *discordgo.Channel, actorID string) error {
 	if th.GuildID != "" && a.GuildID != "" && th.GuildID != a.GuildID {
-		return errors.New("这个服务器里没有这个帖子。")
+		return errors.New("目标帖子不存在或不属于当前服务器。")
 	}
 	parent, err := rt.Channel(ctx, th.ParentID)
 	if err != nil {
 		return fmt.Errorf("查帖子所在的频道失败：%w", friendly(err))
 	}
 	if parent.GuildID != a.GuildID || (parent.Type != discordgo.ChannelTypeGuildText && parent.Type != discordgo.ChannelTypeGuildForum) {
-		return errors.New("只能处理本服务器文字频道或论坛里的帖子。")
+		return errors.New("真实父频道必须是本服务器的普通文字频道或论坛频道。")
 	}
 	// 用网关缓存算发起人在上级频道的权限；缓存里没有就不拦（能力表的 scope 仍然管着）
 	if rt.S != nil && rt.S.State != nil && actorID != "" {
 		if perm, err := rt.S.State.UserChannelPermissions(actorID, parent.ID); err == nil && perm&discordgo.PermissionViewChannel == 0 {
-			return errors.New("你看不到这个帖子，不能处理它。")
+			return errors.New("您没有查看目标帖子的权限。")
 		}
 	}
 	return nil
@@ -89,20 +89,20 @@ func ModLockNotice(a *core.Action, at time.Time, failure string) *discordgo.Mess
 	lock := a.Kind == "thread_lock"
 	var lines []string
 	if lock {
-		lines = append(lines, "原因："+a.Reason)
+		lines = append(lines, "锁帖原因："+a.Reason)
 	}
-	lines = append(lines, fmt.Sprintf("处理人：<@%s>", a.ActorID), fmt.Sprintf("时间：<t:%d:F>", at.Unix()), "")
+	lines = append(lines, fmt.Sprintf("操作人：<@%s>", a.ActorID), fmt.Sprintf("操作时间：<t:%d:F>", at.Unix()), "")
 	e := &discordgo.MessageEmbed{Footer: &discordgo.MessageEmbedFooter{Text: modLockMarker(a)}}
 	switch {
 	case failure != "":
-		e.Color, e.Title = 0xe6a23c, "⚠️ 这次操作没做完"
+		e.Color, e.Title = 0xe6a23c, "⚠️ 子区操作未完成"
 		lines = append(lines, failure)
 	case lock:
-		e.Color, e.Title = 0xe74c3c, "🔒 帖子已锁定"
-		lines = append(lines, "这个帖子已经锁定并归档，大家暂时不能再回复了。")
+		e.Color, e.Title = 0xe74c3c, "🔒 子区已锁定"
+		lines = append(lines, "该子区已锁定并归档，普通成员无法继续回复。")
 	default:
-		e.Color, e.Title = 0x2ecc71, "🔓 帖子已解锁"
-		lines = append(lines, "这个帖子解锁了，可以继续聊了。")
+		e.Color, e.Title = 0x2ecc71, "🔓 子区已解锁"
+		lines = append(lines, "该子区已解除锁定，可以继续正常交流。")
 	}
 	e.Description = strings.Join(lines, "\n")
 	return e
@@ -111,10 +111,10 @@ func ModLockNotice(a *core.Action, at time.Time, failure string) *discordgo.Mess
 // modLockNoop 已经是目标状态时返回说明；需要动手返回空串。
 func modLockNoop(kind string, locked, archived bool) string {
 	if kind == "thread_lock" && locked && archived {
-		return "这个帖子已经是锁定并归档的状态，不用再锁。"
+		return "该帖子已经锁定且归档，无需重复执行。"
 	}
 	if kind == "thread_unlock" && !locked {
-		return "这个帖子没有锁定，不用解锁（只是归档的话不会帮你取消归档）。"
+		return "该帖子并未锁定，无需解锁（仅归档不会解除归档）。"
 	}
 	return ""
 }
@@ -138,7 +138,7 @@ func execModLock(ctx context.Context, rt *core.Runtime, a *core.Action) (string,
 		return "", friendly(err)
 	}
 	if th.ThreadMetadata == nil {
-		return "", errors.New("只能处理帖子或子区。")
+		return "", errors.New("目标必须是 Discord 帖子或文字频道子区。")
 	}
 	locked, archived := th.ThreadMetadata.Locked, th.ThreadMetadata.Archived
 	if msg := modLockNoop(a.Kind, locked, archived); msg != "" {
@@ -156,9 +156,9 @@ func execModLock(ctx context.Context, rt *core.Runtime, a *core.Action) (string,
 			return "", friendly(err)
 		}
 		if _, err := send(ModLockNotice(a, now, "")); err != nil {
-			return "帖子解锁了，也取消了归档，但解锁公示没发出去：" + friendly(err).Error(), nil
+			return "帖子已解锁并解除归档，但解锁公示没发出去：" + friendly(err).Error(), nil
 		}
-		return "帖子解锁了，也取消了归档，公示已发。", nil
+		return "帖子已解锁并解除归档，解锁公示已发送。", nil
 	}
 
 	// 锁帖：归档着的帖子发不了消息，先打开；公示要在锁定归档之前发
@@ -179,7 +179,7 @@ func execModLock(ctx context.Context, rt *core.Runtime, a *core.Action) (string,
 	}
 	if _, err := editChannel(ctx, rt, a, id, &discordgo.ChannelEdit{Locked: boolp(true), Archived: boolp(true)}); err != nil {
 		// 公示已经发了但没锁上：把公示改成「未完成」，改不了就删掉
-		fail := ModLockNotice(a, now, fmt.Sprintf("这次操作没做完。检查时帖子是：%s。请以帖子现在的实际状态为准。", stateText(locked, false)))
+		fail := ModLockNotice(a, now, fmt.Sprintf("本次操作未完成。核验时状态：%s。请以帖子当前实际状态为准。", stateText(locked, false)))
 		embeds := []*discordgo.MessageEmbed{fail}
 		if _, e2 := rt.S.ChannelMessageEditComplex(&discordgo.MessageEdit{ID: msg.ID, Channel: id, Embeds: &embeds}, discordgo.WithContext(ctx)); e2 != nil {
 			_ = rt.S.ChannelMessageDelete(id, msg.ID, discordgo.WithContext(ctx))
@@ -187,7 +187,7 @@ func execModLock(ctx context.Context, rt *core.Runtime, a *core.Action) (string,
 		restore()
 		return "", fmt.Errorf("公示已发但锁定失败（公示已改成「未完成」）：%w", friendly(err))
 	}
-	return "公示已发，帖子已锁定并归档。", nil
+	return "锁帖公示已发送，帖子已锁定并归档。", nil
 }
 
 // 公示里写的身份：帖主自己锁的写「帖主」，其他人（管理组、风纪委员等）写「管理组」。

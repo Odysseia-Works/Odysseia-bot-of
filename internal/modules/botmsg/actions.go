@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -97,7 +99,9 @@ type payload struct {
 	Title      string
 	Tags       []string
 	Note       string
-	Rearchive  bool // 交互所在的帖子是为了这次操作临时解除归档的，做完要归档回去
+	Rearchive  bool   // 交互所在的帖子是为了这次操作临时解除归档的，做完要归档回去
+	FilesFrom  string // 发新消息时带的附件在哪条消息上（频道ID/消息ID），见 post.go
+	FileCount  int
 }
 
 func flag(b bool) string {
@@ -127,13 +131,17 @@ func (p payload) extra() map[string]string {
 	if p.Rearchive {
 		m["rearchive"] = "1"
 	}
+	if p.FilesFrom != "" {
+		m["files_from"], m["file_count"] = p.FilesFrom, strconv.Itoa(p.FileCount)
+	}
 	return m
 }
 
 func decode(a *core.Action) (payload, error) {
 	e := a.Extra
 	p := payload{Op: e["op"], Act: e["act"], Content: e["content"], HasContent: e["has_content"] == "1",
-		HasEmbeds: e["has_embeds"] == "1", Title: e["title"], Note: e["note"], Rearchive: e["rearchive"] == "1"}
+		HasEmbeds: e["has_embeds"] == "1", Title: e["title"], Note: e["note"], Rearchive: e["rearchive"] == "1", FilesFrom: e["files_from"]}
+	p.FileCount, _ = strconv.Atoi(e["file_count"])
 	if e["tags"] != "" {
 		p.Tags = strings.Split(e["tags"], ",")
 	}
@@ -147,7 +155,7 @@ func decode(a *core.Action) (payload, error) {
 		if a.Kind != kindSend && a.Kind != kindSendPing {
 			return p, errors.New("动作和内容对不上")
 		}
-		if p.Content == "" && len(p.Embeds) == 0 {
+		if p.Content == "" && len(p.Embeds) == 0 && p.FileCount == 0 {
 			return p, errors.New("没有要发的内容")
 		}
 		if p.Op == opThread && p.Title == "" {
@@ -193,7 +201,7 @@ func visibleTo(ctx context.Context, rt *core.Runtime, ch *discordgo.Channel, use
 	if err != nil || g == nil || len(g.Roles) == 0 {
 		return true
 	}
-	return canView(g, viewParent(ctx, rt, ch), userID, roles)
+	return core.CanView(g, viewParent(ctx, rt, ch), userID, roles)
 }
 
 // VisibleTo 给别的模块用的同一条规则（比如 /嵌入恢复 读消息之前先看发起人看不看得到那个频道）。
@@ -218,7 +226,7 @@ func (handler) Request(ctx context.Context, rt *core.Runtime, a *core.Action, ac
 	}
 	// 留痕、公示、待批准、监控这些频道里的 bot 消息是记录，不能改
 	if a.Kind == kindEdit {
-		if id, why := protectedChain(rt.Cfg, a.GuildID, chain); why != "" {
+		if id, why := protectedHere(rt, a.GuildID, chain); why != "" {
 			return policy.Request{}, fmt.Errorf("%s，里面的 bot 消息是留档记录，不能用机器人消息编辑修改", protectedWhere(ch.ID, id, why))
 		}
 	}
@@ -227,12 +235,12 @@ func (handler) Request(ctx context.Context, rt *core.Runtime, a *core.Action, ac
 
 // protectedKeys 服务器 channels 里这些键对应的频道不许编辑 bot 消息。
 var protectedKeys = []struct{ key, name string }{
-	{"log", "处罚留痕频道"},
-	{"announce", "处罚公示频道"},
-	{"approval", "审批频道"},
-	{"bot_monitor", "bot 监控频道"},
+	{"log", "处罚留痕区"},
+	{"announce", "处罚公示区"},
+	{"approval", "待批准频道"},
+	{"bot_monitor", "BOT监控室"},
 	{"botmsg_log", "机器人消息日志频道"},
-	{"appoint", "任命公示频道"},
+	{"appoint", "任命公示区"},
 }
 
 // protectedChannel 频道是留档类频道就返回它的名字，否则返回空。包括各身份组领取规则 announce 指定的任免公示子区。
@@ -264,6 +272,14 @@ func protectedChain(cfg *config.Config, guildID string, chain []string) (id, nam
 		}
 	}
 	return "", ""
+}
+
+// protectedHere 同 protectedChain，另外认运行时换过的审批频道。
+func protectedHere(rt *core.Runtime, guildID string, chain []string) (id, name string) {
+	if ch := rt.ApprovalChannel(guildID); ch != "" && slices.Contains(chain, ch) {
+		return ch, "审批频道"
+	}
+	return protectedChain(rt.Cfg, guildID, chain)
 }
 
 // protectedWhere 拒绝提示的前半句：目标本身就是留档频道，或者是留档频道下面的子区。
@@ -410,11 +426,11 @@ func unarchive(ctx context.Context, rt *core.Runtime, channelID, why string) (bo
 		return false, nil
 	}
 	if err := setArchived(ctx, rt, channelID, false, why); err != nil {
-		hint := "bot 缺取消归档要的权限（「管理子区」或「在子区发言」）。"
+		hint := "bot 缺少解除该子区归档所需的权限（「管理子区」或「在子区发言」）。"
 		if ch.ThreadMetadata.Locked {
-			hint = "这个帖子归档并锁了，bot 要有「管理子区」权限才能临时打开。"
+			hint = "该子区已归档并被锁定，bot 需要「管理子区」权限才能临时解除归档。"
 		}
-		return false, fmt.Errorf("消息所在的帖子已归档，bot 没法自己打开。%s手动取消归档后再试（%s）", hint, core.ExplainError(err))
+		return false, fmt.Errorf("这条消息所在的子区已归档，且无法自动解除。%s请手动解除归档后重试（%s）", hint, core.ExplainError(err))
 	}
 	return true, nil
 }
@@ -433,12 +449,16 @@ func execSend(ctx context.Context, rt *core.Runtime, a *core.Action, p payload) 
 	why := fmt.Sprintf("机器人消息模块发送消息 操作编号 %s 发起人 %s", a.ID, a.ActorID)
 	// 目标是已归档的帖子时先解除归档，否则 Discord 拒收。发完不归档回去：
 	// 正常成员往归档帖发言时帖子本来就会保持活跃，立刻归档的话刚发的消息反而被折叠起来看不见。
+	files, err := p.files(ctx, rt)
+	if err != nil {
+		return "", err
+	}
 	was, err := unarchive(ctx, rt, a.ChannelID, why)
 	if err != nil {
 		return "", err
 	}
 	sent, err := rt.S.ChannelMessageSendComplex(a.ChannelID, &discordgo.MessageSend{
-		Content: p.Content, Embeds: p.Embeds, AllowedMentions: mentions(a),
+		Content: p.Content, Embeds: p.Embeds, Files: files, AllowedMentions: mentions(a),
 	}, discordgo.WithContext(ctx))
 	if err != nil {
 		return "", fmt.Errorf("发送失败：%w", err)
@@ -446,16 +466,20 @@ func execSend(ctx context.Context, rt *core.Runtime, a *core.Action, p payload) 
 	after := snapshotOf(sent)
 	link := messageLink(a.GuildID, a.ChannelID, sent.ID)
 	record1(ctx, rt, a, sent.ID, a.ChannelID, actSend, nil, after, p.Note)
-	res := fmt.Sprintf("发到 <#%s> 了。[去看看](%s)", a.ChannelID, link) + mentionNote(a, p, a.ChannelID, botCanEveryone(rt, a.ChannelID))
+	res := fmt.Sprintf("已在 <#%s> 发送消息。[点击查看](%s)", a.ChannelID, link) + mentionNote(a, p, a.ChannelID, botCanEveryone(rt, a.ChannelID))
 	if was {
-		res += "\n🗄️ 这个帖子原来是归档的，为了发言先打开了；为了让新消息看得见，**没有再归档回去**，要归档请手动操作。"
+		res += "\n🗄️ 目标帖子原本处于归档状态，已解除归档以便发言；为了让新消息可见，**未再归档回去**，如需归档请手动操作。"
 	}
 	return res, nil
 }
 
 func execThread(ctx context.Context, rt *core.Runtime, a *core.Action, p payload) (string, error) {
+	files, err := p.files(ctx, rt)
+	if err != nil {
+		return "", err
+	}
 	th, err := rt.S.ForumThreadStartComplex(a.ChannelID, &discordgo.ThreadStart{Name: p.Title, AppliedTags: p.Tags},
-		&discordgo.MessageSend{Content: p.Content, Embeds: p.Embeds, AllowedMentions: mentions(a)},
+		&discordgo.MessageSend{Content: p.Content, Embeds: p.Embeds, Files: files, AllowedMentions: mentions(a)},
 		discordgo.WithContext(ctx), core.AuditReason(fmt.Sprintf("机器人消息模块发帖 操作编号 %s 发起人 %s", a.ID, a.ActorID)))
 	if err != nil {
 		return "", fmt.Errorf("发帖失败：%w", err)
@@ -464,7 +488,7 @@ func execThread(ctx context.Context, rt *core.Runtime, a *core.Action, p payload
 	after := snapshot{Content: p.Content, Embeds: p.Embeds}
 	note := strings.TrimSpace(fmt.Sprintf("论坛：<#%s>\n标题：%s\n%s", a.ChannelID, p.Title, p.Note))
 	record1(ctx, rt, a, th.ID, th.ID, actThread, nil, after, note)
-	return fmt.Sprintf("在 <#%s> 开了帖子 <#%s>。\n**标题：** %s\n首楼是 bot 发的，以后可以用 `/管理 机器人消息 编辑`（贴首楼链接）改。\n[去看首楼](%s)",
+	return fmt.Sprintf("已在 <#%s> 发布帖子 <#%s>。\n**标题：** %s\n首楼由机器人发出，之后可以用 `/管理 机器人消息 编辑`（贴首楼链接）修改。\n[跳转到首楼](%s)",
 		a.ChannelID, th.ID, p.Title, messageLink(a.GuildID, th.ID, th.ID)) + mentionNote(a, p, th.ID, botCanEveryone(rt, a.ChannelID)), nil
 }
 
@@ -493,7 +517,7 @@ func execEdit(ctx context.Context, rt *core.Runtime, a *core.Action, p payload) 
 		return "", fmt.Errorf("找不到这条消息：%w", err)
 	}
 	if rt.S.State == nil || rt.S.State.User == nil || msg.Author == nil || msg.Author.ID != rt.S.State.User.ID {
-		return "", errors.New("这条消息不是这个 bot 发的，改不了（Discord 只让 bot 改自己发的消息）")
+		return "", errors.New("这条消息不是由本机器人发出的，无法编辑（Discord 只允许机器人编辑自己发出的消息）")
 	}
 	before := snapshotOf(msg)
 	after := before
@@ -510,7 +534,7 @@ func execEdit(ctx context.Context, rt *core.Runtime, a *core.Action, p payload) 
 		edit.Embeds, after.Embeds = &e, e
 	}
 	if after.empty() && len(msg.Attachments) == 0 {
-		return "", errors.New("消息不能改成全空的（Discord 不允许没有正文、卡片和附件的消息）")
+		return "", errors.New("不能把消息改成完全空白（Discord 不允许既无正文、又无嵌入卡片和附件的消息）")
 	}
 	// 编辑已发出的消息一律不触发提及：改个错别字不应该把 @everyone 再推送一遍
 	if _, err := rt.S.ChannelMessageEditComplex(edit, discordgo.WithContext(ctx)); err != nil {
@@ -522,23 +546,23 @@ func execEdit(ctx context.Context, rt *core.Runtime, a *core.Action, p payload) 
 	var res string
 	switch p.Act {
 	case actEditContent:
-		res = fmt.Sprintf("正文改好了。[去看看](%s)", link)
+		res = fmt.Sprintf("已更新消息正文。[点击查看](%s)", link)
 	case actAddEmbed:
-		res = fmt.Sprintf("加了一张卡片。[去看看](%s)", link)
+		res = fmt.Sprintf("已新增嵌入卡片。[点击查看](%s)", link)
 	case actDeleteEmbed:
-		res = fmt.Sprintf("🗑️ 删了这张卡片。[去看看](%s)", link)
+		res = fmt.Sprintf("🗑️ 已删除嵌入卡片。[点击查看](%s)", link)
 	case actReplace:
-		res = fmt.Sprintf("已经整个换成来源消息的内容。[去看看](%s)", link)
+		res = fmt.Sprintf("已用来源消息的内容整体替换目标消息。[点击查看](%s)", link)
 	case actUndo:
-		res = fmt.Sprintf("↩️ 退回上一版了。[去看看](%s)\n💡 再撤销一次会把这次撤销也退掉（等于重做）。", link)
+		res = fmt.Sprintf("↩️ 已回退到上一版本。[点击查看](%s)\n💡 再次执行「撤销」会回退本次撤销（相当于重做）。", link)
 	default:
-		res = fmt.Sprintf("卡片改好了。[去看看](%s)", link)
+		res = fmt.Sprintf("已更新嵌入卡片。[点击查看](%s)", link)
 	}
 	if p.Act != actUndo {
-		res += "\n改错了的话，用 `/管理 机器人消息 撤销` 退回上一版。"
+		res += "\n如果改错了，可以用 `/管理 机器人消息 撤销` 回退到上一版。"
 	}
 	if was || p.Rearchive {
-		res += "\n🗄️ 这个帖子是归档的，改的时候临时打开了一下，改完已经归档回去。"
+		res += "\n🗄️ 该消息所在子区处于归档状态，已临时解除归档完成编辑，随后恢复原状。"
 	}
 	return res, nil
 }
@@ -582,7 +606,7 @@ func logEmbed(a *core.Action, messageID, channelID, act string, before *snapshot
 		Fields: []*discordgo.MessageEmbedField{
 			{Name: "操作人", Value: fmt.Sprintf("<@%s> (`%s`)", a.ActorID, a.ActorID), Inline: true},
 			{Name: "所在频道", Value: fmt.Sprintf("<#%s>", channelID), Inline: true},
-			{Name: "目标消息", Value: fmt.Sprintf("[跳过去看](%s)", messageLink(a.GuildID, channelID, messageID)), Inline: true},
+			{Name: "目标消息", Value: fmt.Sprintf("[点击跳转](%s)", messageLink(a.GuildID, channelID, messageID)), Inline: true},
 		},
 		Footer: &discordgo.MessageEmbedFooter{Text: "操作编号 " + a.ID},
 	}
@@ -600,7 +624,7 @@ func logEmbed(a *core.Action, messageID, channelID, act string, before *snapshot
 		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "备注", Value: truncate(note, 900)})
 	}
 	if before != nil && utf8.RuneCountInString(before.text()) > 900 {
-		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "完整内容", Value: "改之前的内容太长，这里只放了开头；全文在 bot 的数据库里，可以用 `/管理 机器人消息 撤销` 退回去。"})
+		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "完整内容", Value: "变更前的内容较长，这里只显示开头；完整版本在 bot 的数据库里，可以用 `/管理 机器人消息 撤销` 回退。"})
 	}
 	return e
 }

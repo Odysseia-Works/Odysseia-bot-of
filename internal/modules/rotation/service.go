@@ -463,28 +463,28 @@ func (s *service) sendInquiry(ctx context.Context, c *Config, r *Round, particip
 func (s *service) respond(ctx context.Context, guildID string, roundID int64, userID, resp string) (*Round, error) {
 	r, err := s.st.round(ctx, roundID)
 	if err != nil || r == nil || r.GuildID != guildID {
-		return nil, errors.New("找不到这轮确认。")
+		return nil, errors.New("该问询不存在。")
 	}
 	if r.Status != statusInquiry || !s.now().Before(r.InquiryDeadline) {
-		return nil, errors.New("这轮确认已经截止了。")
+		return nil, errors.New("本轮问询已经截止。")
 	}
 	p, err := s.st.participant(ctx, r.ID, userID)
 	if err != nil {
 		return nil, err
 	}
 	if p == nil {
-		return nil, errors.New("这轮确认开始时你还不在这个身份组里，不用回答。")
+		return nil, errors.New("你不在本轮问询的成员快照中，无需作答。")
 	}
 	if p.Response != "" {
 		label := "继续担任"
 		if p.Response == respLeave {
 			label = "不再担任"
 		}
-		return nil, fmt.Errorf("你已经选了「%s」，不能再改了。", label)
+		return nil, fmt.Errorf("你已经选择“%s”，不能重复修改。", label)
 	}
 	ok, err := s.st.recordResponse(ctx, r.ID, userID, resp, s.now())
 	if err != nil || !ok {
-		return nil, errors.New("没存上你的回答，稍后再试。")
+		return nil, errors.New("回答未保存，请稍后重试。")
 	}
 	ev := "response_keep"
 	if resp == respLeave {
@@ -625,7 +625,7 @@ func (s *service) removeParticipant(ctx context.Context, c *Config, r *Round, p 
 	if g := s.guildName(c.GuildID); g != "" {
 		where = "在「" + g + "」"
 	}
-	s.rt.DM(p.UserID, fmt.Sprintf("你%s卸任了「%s」（%s）。谢谢你这段时间的付出！以后有空位还可以再来申请。操作编号 %s。", where, role, why, id))
+	s.rt.DM(p.UserID, fmt.Sprintf("你%s已卸任「%s」：%s。感谢你的付出！以后有空缺时可以再申请。操作编号 %s。", where, role, why, id))
 	return removeOK
 }
 
@@ -790,11 +790,11 @@ func (s *service) ensureRecruit(ctx context.Context, roundID int64) {
 // eligibility 读一个人现在的情况，判断能不能申请。返回成员（能申请时）和原因。
 func (s *service) eligibility(ctx context.Context, c *Config, r *Round, userID string) (*discordgo.Member, string) {
 	if !s.roleExists(ctx, c.GuildID, c.RoleID) {
-		return nil, "要招募的身份组已经不在了。"
+		return nil, "招募身份组已不存在。"
 	}
 	mem, err := s.rt.Member(ctx, c.GuildID, userID)
 	if err != nil {
-		return nil, "没能读到你在服务器里的成员信息。"
+		return nil, "无法读取你的服务器成员信息。"
 	}
 	a := applicant{InGuild: mem != nil, BotCanAdd: s.canManageRole(c.GuildID, c.RoleID)}
 	if mem != nil {
@@ -817,14 +817,14 @@ func (s *service) eligibility(ctx context.Context, c *Config, r *Round, userID s
 func (s *service) preview(ctx context.Context, guildID string, roundID int64, userID string) (*Config, *Round, string) {
 	r, err := s.st.round(ctx, roundID)
 	if err != nil || r == nil || r.GuildID != guildID {
-		return nil, nil, "找不到这轮招募。"
+		return nil, nil, "该招募不存在。"
 	}
 	if r.Status != statusRecruiting {
-		return nil, nil, "这轮招募已经结束了。"
+		return nil, nil, "本轮招募已经结束。"
 	}
 	c, err := s.st.configByID(ctx, r.ConfigID)
 	if err != nil {
-		return nil, nil, "这个身份组的轮替配置已经删掉了。"
+		return nil, nil, "招募配置已不存在。"
 	}
 	if _, why := s.eligibility(ctx, c, r, userID); why != "" {
 		return nil, nil, why
@@ -881,13 +881,13 @@ func (s *service) confirmApply(ctx context.Context, a *core.Action, roundID int6
 		s.refreshRecruit(ctx, c, r, current, "")
 	}
 
-	result := "申请成功，已经在这个频道公布了。"
+	result := "申请成功，结果已在当前频道公开。"
 	if _, err := s.rt.S.ChannelMessageSendComplex(a.ChannelID, &discordgo.MessageSend{
-		Content:         fmt.Sprintf("🎉 欢迎 <@%s> 加入 <@&%s>！", userID, c.RoleID),
+		Content:         fmt.Sprintf("🎉 <@%s> 已确认申请并成功加入 <@&%s>！", userID, c.RoleID),
 		AllowedMentions: &discordgo.MessageAllowedMentions{Users: []string{userID}},
 	}, discordgo.WithContext(ctx)); err != nil {
-		result = "申请成功，身份组已经给你了，但频道里的公告没发出去，请让管理员检查频道权限。"
-		s.dmCopy(c.GuildID, a.ChannelID, userID, "✅ 申请成功，身份组已经给你了，但频道里的公告没发出去，请让管理员检查频道权限。")
+		result = "申请成功并已授予身份组，但公开通知发送失败，请联系管理员检查频道权限。"
+		s.dmCopy(c.GuildID, a.ChannelID, userID, "✅ 申请成功并已授予身份组，但频道内的公开通知发送失败，请联系管理员检查频道权限。")
 	}
 	s.announce(c.GuildID, c.RoleID, noticeEmbed("任命公示", fmt.Sprintf("<@%s> 通过公开招募担任 <@&%s>", userID, c.RoleID),
 		"<@"+userID+">（本人申请）", fmt.Sprintf("分管身份组公开招募 #%d", r.ID), a.ID, 0x40A040))
@@ -899,6 +899,6 @@ func (s *service) confirmApply(ctx context.Context, a *core.Action, roundID int6
 	if g := s.guildName(c.GuildID); g != "" {
 		where = "在「" + g + "」"
 	}
-	s.rt.DM(userID, fmt.Sprintf("🎉 你%s通过公开招募成为「%s」啦。操作编号 %s。", where, role, a.ID))
-	return fmt.Sprintf("%s现在 %d/%d 人。", result, current, c.Capacity), nil
+	s.rt.DM(userID, fmt.Sprintf("🎉 你%s通过公开招募担任「%s」。操作编号 %s。", where, role, a.ID))
+	return fmt.Sprintf("%s当前人数 %d/%d。", result, current, c.Capacity), nil
 }

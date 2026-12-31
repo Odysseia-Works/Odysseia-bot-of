@@ -69,18 +69,18 @@ func (s *service) handleFrog(ctx context.Context, i *discordgo.InteractionCreate
 	if blocked := rt.Cfg.RoleRotation.FrogBlockedChannels; len(blocked) > 0 {
 		chain, _, _ := rt.ChannelChain(ctx, i.ChannelID)
 		if frogBlocked(blocked, append(chain, i.ChannelID)) {
-			rt.ReplyEphemeral(i, "❌ 这个频道不能用 /呼唤蛙人。")
+			rt.ReplyEphemeral(i, "❌ 这个频道不能使用 /呼唤蛙人。")
 			return
 		}
 	}
 	f := s.frog(ctx, i.GuildID)
 	if f.RoleID == "" {
-		rt.ReplyEphemeral(i, "⚠️ 还没设置蛙人身份组，需要管理员先设好。")
+		rt.ReplyEphemeral(i, "⚠️ 管理员尚未配置蛙人身份组。")
 		return
 	}
 	// 冷却先看一眼（执行时会在数据库里原子地再占一次），免得冷却中也走一遍提交、记一条失败
 	if at, err := s.st.frogRetryAt(ctx, i.GuildID, i.Member.User.ID, f.Cooldown); err == nil && at.After(s.now()) {
-		rt.ReplyEphemeral(i, fmt.Sprintf("⏳ 刚叫过，%d 秒后再叫吧。", frogWait(at, s.now())))
+		rt.ReplyEphemeral(i, fmt.Sprintf("⏳ 呼唤冷却中，请等待 %d 秒后再试。", frogWait(at, s.now())))
 		return
 	}
 	rt.Propose(ctx, i, &core.Action{Kind: kindFrog})
@@ -121,7 +121,7 @@ func (frogHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Action
 		return "", fmt.Errorf("⏳ 呼唤冷却中，请等待 %d 秒后再试", frogWait(retryAt, now))
 	}
 	if _, err := rt.S.ChannelMessageSendComplex(a.ChannelID, &discordgo.MessageSend{
-		Content:         fmt.Sprintf("🐸 <@&%s> 快来！\n<@%s> 在叫你们。", f.RoleID, a.ActorID),
+		Content:         fmt.Sprintf("🐸 <@&%s> 集合！\n由 <@%s> 发起呼叫。", f.RoleID, a.ActorID),
 		AllowedMentions: &discordgo.MessageAllowedMentions{Roles: []string{f.RoleID}},
 	}, discordgo.WithContext(ctx)); err != nil {
 		_ = s.st.releaseFrogCall(context.WithoutCancel(ctx), a.GuildID, a.ActorID, now)
@@ -130,5 +130,5 @@ func (frogHandler) Execute(ctx context.Context, rt *core.Runtime, a *core.Action
 	}
 	s.audit(ctx, a.GuildID, AuditRow{ActorID: a.ActorID, UserID: a.ActorID, Event: "frog_called",
 		Detail: fmt.Sprintf("role=%s; channel=%s; cooldown=%d", f.RoleID, a.ChannelID, int(f.Cooldown/time.Second))})
-	return "已经在这个频道叫蛙人了。", nil
+	return "已在当前频道呼唤蛙人。", nil
 }

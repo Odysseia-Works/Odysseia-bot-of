@@ -22,6 +22,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
+	"github.com/Odysseia-Works/Odysseia-bot-of/internal/config"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/core"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/policy"
 	"github.com/Odysseia-Works/Odysseia-bot-of/internal/store"
@@ -81,6 +82,15 @@ func OpenBatchBan(ctx context.Context, rt *core.Runtime, i *discordgo.Interactio
 	})
 }
 
+// batchDeleteLabel 删消息那一格的标题：配置里要别的管理同意时先写明人数，不等到确认卡才知道。
+// 格子里默认填了 0，占位说明看不到，所以写在标题上（Discord 限 45 字）。
+func batchDeleteLabel(ap *config.Approval) string {
+	if n, _ := ap.EscalateNeed("ban_batch_delete_messages"); n > 0 {
+		return fmt.Sprintf("顺便删掉他们最近几天的消息（0-7，填 1 以上要 %d 位别的管理同意）", n)
+	}
+	return "顺便删掉他们最近几天的消息（0-7）"
+}
+
 // handleBatchComponent 面板按钮和表单。不是的返回 false。
 func handleBatchComponent(ctx context.Context, rt *core.Runtime, i *discordgo.InteractionCreate) bool {
 	switch componentID(i) {
@@ -94,7 +104,7 @@ func handleBatchComponent(ctx context.Context, rt *core.Runtime, i *discordgo.In
 					textRow(fReason, "理由（公开）", discordgo.TextInputShort, "", "会写进公示和私信", true, 300),
 					textRow(fDetail, "额外说明（可选，只给管理看）", discordgo.TextInputParagraph, "", "发生了什么、前因后果，会记进日志", false, 1000),
 					textRow(fRef, "依据（工单号或消息链接，不公开）", discordgo.TextInputShort, "", "可选", false, 200),
-					textRow(fDelete, "顺便删掉他们最近几天的消息（0-7）", discordgo.TextInputShort, "0", "0 表示不删", false, 1),
+					textRow(fDelete, batchDeleteLabel(&rt.Cfg.Approval), discordgo.TextInputShort, "0", "0 表示不删", false, 1),
 				},
 			},
 		})

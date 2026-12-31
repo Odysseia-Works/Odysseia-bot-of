@@ -53,7 +53,7 @@ func TestCountVotesReasons(t *testing.T) {
 		t.Fatalf("计票不对：%+v", tl)
 	}
 	dm := dmRejectedText(nil, "答疑协管", "", "u1", tl.Reasons)
-	if !strings.Contains(dm, "没有通过社区审核") || !strings.Contains(dm, "反对理由（匿名）") || strings.Contains(dm, "<@a>") {
+	if !strings.Contains(dm, "未能通过社区审核") || !strings.Contains(dm, "匿名拒绝理由") || strings.Contains(dm, "<@a>") {
 		t.Fatalf("拒绝私信：%s", dm)
 	}
 }
@@ -66,7 +66,7 @@ func TestVoterProblem(t *testing.T) {
 	if why := voterProblem(&r, policy.Subject{UserID: "u9"}, "app"); why != "" {
 		t.Fatalf("列了用户 ID 应该能投：%s", why)
 	}
-	if why := voterProblem(&r, policy.Subject{UserID: "x", RoleIDs: []string{"other"}}, "app"); !strings.Contains(why, "投票人范围") {
+	if why := voterProblem(&r, policy.Subject{UserID: "x", RoleIDs: []string{"other"}}, "app"); !strings.Contains(why, "没有权限") {
 		t.Fatalf("没有投票身份组：%s", why)
 	}
 	if why := voterProblem(&r, policy.Subject{UserID: "app", RoleIDs: []string{"admins"}}, "app"); !strings.Contains(why, "自己") {
@@ -132,7 +132,7 @@ func TestChoiceOptions(t *testing.T) {
 		{RoleID: "4", Name: "丁", Rule: &direct},
 		{RoleID: "5"},
 	})
-	want := []string{"选它就是退出", "撤回", "社区审核", "要写理由", "直接领取"}
+	want := []string{"选择即退出", "撤回", "社区审核", "需填写理由", "直接领取"}
 	for i, w := range want {
 		if !strings.Contains(opts[i].Description, w) {
 			t.Errorf("选项 %d：%q 里没有 %q", i, opts[i].Description, w)
